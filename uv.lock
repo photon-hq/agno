@@ -78,7 +78,7 @@ requires-dist = [
     { name = "agno", extras = ["os"], marker = "extra == 'agentos'", specifier = ">=3.2.1,<4" },
     { name = "aiohttp", specifier = ">=3.11,<4" },
     { name = "httpx", specifier = ">=0.28.1,<1" },
-    { name = "photonhq-api", specifier = ">=0.8.0,<0.9" },
+    { name = "photonhq-api", specifier = ">=0.9.0,<0.10" },
     { name = "pillow", specifier = ">=11.1" },
     { name = "pillow-heif", specifier = ">=1.1" },
     { name = "pydantic", specifier = ">=2.13.5,<3" },
@@ -1279,7 +1279,7 @@ wheels = [
 
 [[package]]
 name = "photonhq-api"
-version = "0.8.0"
+version = "0.9.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "email-validator" },
@@ -1287,9 +1287,9 @@ dependencies = [
     { name = "pydantic" },
     { name = "standardwebhooks" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/81/8e/dcae36eb1a42407d6df108e63443703b740f80e2ddaa9ab427f6ee826b92/photonhq_api-0.8.0.tar.gz", hash = "sha256:f26530b1b5ff39f982565a4c5db623be2dae5bf77dd3762c047cdae03d19092a", size = 203606, upload-time = "2026-11-23T23:45:30.053Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/55/28/5ad696f8204a36671cf146fd986e7b04c53d83b7ab6d509a34a1b0cef198/photonhq_api-0.9.0.tar.gz", hash = "sha256:8b7935c1fc3e957c5517a2a4da7542c2d0acba3ee0899bb6c15004e4e2c26cbe", size = 218714, upload-time = "2026-12-02T10:39:05.26Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c7/60/dd7829e2b864190bdb4b93d3673ee60c2b5d24682615fdd4e74fb470a7ec/photonhq_api-0.8.0-py3-none-any.whl", hash = "sha256:3a2985aabc577b022e650324d18e8f3a07c3755459e37244ec742b3a1bece104", size = 203794, upload-time = "2026-11-23T23:45:28.933Z" },
+    { url = "https://files.pythonhosted.org/packages/2b/81/e67ea344b74e95ceafb553d78a5578531a6e3d5c70b09d9728cb7f371384/photonhq_api-0.9.0-py3-none-any.whl", hash = "sha256:7b49141f0e13478671bf813fee42022149d403d67b168b2e342eb1f87ba0e3c2", size = 216247, upload-time = "2026-12-02T10:39:03.666Z" },
 ]
 
 [[package]]

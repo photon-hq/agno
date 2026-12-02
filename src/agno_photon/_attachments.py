@@ -1,7 +1,6 @@
 """Validate attachment sources and prepare the exact bytes sent to Photon."""
 
 import hashlib
-import json
 import mimetypes
 import re
 from collections.abc import Sequence
@@ -153,14 +152,3 @@ class PreparedAttachment:
             else mimetypes.guess_type(filename)[0] or "application/octet-stream"
         )
         return cls(data, content_type, filename, hashlib.sha256(data).hexdigest())
-
-    def multipart(self) -> tuple[bytes, str]:
-        boundary = "photon-" + self.digest[:32]
-        description = {"contentType": self.content_type, "sizeBytes": len(self.data)}
-        if self.filename:
-            description["filename"] = self.filename
-        head = (
-            f"--{boundary}\r\nContent-Type: application/json\r\n\r\n{json.dumps(description)}\r\n"
-            f"--{boundary}\r\nContent-Type: {self.content_type}\r\n\r\n"
-        )
-        return head.encode() + self.data + f"\r\n--{boundary}--\r\n".encode(), f"multipart/related; boundary={boundary}"
