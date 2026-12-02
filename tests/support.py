@@ -161,7 +161,7 @@ def attachment_json(
 
 def resource_json(resource_id: str) -> JSON:
     return {
-        "resourceId": resource_id,
+        "id": resource_id,
         "type": "email_domain",
         "state": "active",
         "abilities": [],

@@ -26,7 +26,7 @@ from uuid import uuid4
 
 import httpx
 import photon_api.rpc_generated as rpc
-from photon_api import ApiError, AsyncPhoton, Photon, PhotonError, ResponseValidationError
+from photon_api import ApiError, AsyncPhoton, Photon, PhotonError, ResponseValidationError, UploadFile
 from pydantic import ValidationError
 
 from agno_photon._attachments import (
@@ -262,7 +262,8 @@ class Api:
         return {"Authorization": f"Bearer {await self._atoken()}"}
 
     def _sdk_options(self) -> dict[str, Any]:
-        options: dict[str, Any] = {"timeout": self._timeout_seconds}
+        # An unreadable send acknowledgement must reach the responder as RESPONSE_INVALID.
+        options: dict[str, Any] = {"timeout": self._timeout_seconds, "strict_response_validation": True}
         if self.base_url:
             options["base_url"] = self.base_url
         return options
@@ -317,9 +318,16 @@ class Api:
             return FetchedAttachment(data, response.headers.get("content-type"))
 
     def _request(self, step: ApiStep) -> Any:
+        model = _input_model(step.operation)
+        path = model.model_fields.get("path")
+        fields = path.annotation.model_fields if path is not None else {}
+        aliases = {field.alias or name for name, field in fields.items()}
+        project_param = next((name for name in ("projectId", "id") if name in aliases), None)
+        if project_param is None:
+            raise RuntimeError(f"Photon SDK operation {step.operation} has no projectId or id path parameter.")
         parts = dict(step.parts)
-        parts["path"] = {**parts.get("path", {}), "id": self.project_id}
-        return _input_model(step.operation).model_validate(parts)
+        parts["path"] = {**parts.get("path", {}), project_param: self.project_id}
+        return model.model_validate(parts)
 
     def run(self, plan: Plan[T]) -> T:
         """Execute a plan with the sync SDK client."""
@@ -411,7 +419,7 @@ class Api:
         try:
             while True:
                 page = yield ApiStep("platforms.list_resources", {"query": query})
-                active.update(resource["resourceId"] for resource in page.get("resources", []))
+                active.update(resource["id"] for resource in page.get("resources", []))
                 token = page.get("nextPageToken")
                 if not token:
                     break
@@ -497,9 +505,8 @@ class Api:
         raise PhotonToolError("ATTACHMENT_FETCH_FAILED", "The attachment URL redirected too many times.")
 
     def _upload(self, file: PreparedAttachment, idempotency_key: str) -> Plan[str]:
-        body, multipart_type = file.multipart()
-        headers = {"content-type": multipart_type, "content-length": str(len(body)), "idempotency-key": idempotency_key}
-        attachment = yield ApiStep("upload_attachment", {"body": body, "headers": headers})
+        body = UploadFile(data=file.data, content_type=file.content_type, filename=file.filename)
+        attachment = yield ApiStep("upload_attachment", {"body": body, "headers": {"idempotency-key": idempotency_key}})
         attachment_id: str = attachment["id"]
         return attachment_id
 
