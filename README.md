@@ -215,7 +215,7 @@ uv run mypy
 uv run pytest
 ```
 
-CI runs the same checks, the tests on Python 3.11 to 3.14 and with the lowest allowed dependency versions, and builds the wheel. To release, set the version in `pyproject.toml` and publish a GitHub release tagged `v<version>`; the release workflow builds the package and publishes it to PyPI through trusted publishing.
+CI runs the same checks, the tests on Python 3.11 to 3.14, with the lowest allowed dependency versions and with the newest ones, and builds the wheel. It also runs every Saturday, so a new agno or photonhq-api release that breaks the package shows up without a push. To release, set the version in `pyproject.toml` and publish a GitHub release tagged `v<version>`; the release workflow builds the package and publishes it to PyPI through trusted publishing.
 
 ## License
 
