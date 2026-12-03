@@ -1,4 +1,4 @@
-# agno-photon
+# Photon for Agno
 
 Connect [Agno](https://github.com/agno-agi/agno) agents to the people who message your [Photon](https://photon.codes) lines over iMessage, SMS, WhatsApp, email, and Telegram.
 
