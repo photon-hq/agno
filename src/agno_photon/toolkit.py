@@ -284,7 +284,7 @@ class PhotonTools(Toolkit):
     def _mark_message_read(self, message_id: str) -> Plan[Any]:
         yield from self._confinement.require_message("mark_message_read", message_id)
         yield from self.client._api.request(
-            "mark_message_read", path={"messageId": message_id}, headers={"idempotency-key": uuid4().hex}
+            "mark_message_read", path={"messageId": message_id}, headers={"Idempotency-Key": uuid4().hex}
         )
         return {"messageId": message_id, "read": True}
 
