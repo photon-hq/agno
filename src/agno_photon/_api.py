@@ -483,7 +483,7 @@ class Api:
             "create_or_get_space",
             {
                 "body": {"platform": platform, "participantIds": participants},
-                "headers": {"idempotency-key": uuid4().hex},
+                "headers": {"Idempotency-Key": uuid4().hex},
             },
         )
         self._spaces.put(space["id"], space)
@@ -506,7 +506,7 @@ class Api:
 
     def _upload(self, file: PreparedAttachment, idempotency_key: str) -> Plan[str]:
         body = UploadFile(data=file.data, content_type=file.content_type, filename=file.filename)
-        attachment = yield ApiStep("upload_attachment", {"body": body, "headers": {"idempotency-key": idempotency_key}})
+        attachment = yield ApiStep("upload_attachment", {"body": body, "headers": {"Idempotency-Key": idempotency_key}})
         attachment_id: str = attachment["id"]
         return attachment_id
 
@@ -538,7 +538,7 @@ class Api:
         if content.parent_message_id:
             body["parentMessageId"] = content.parent_message_id
         try:
-            sent: dict[str, Any] = yield ApiStep("send_message", {"body": body, "headers": {"idempotency-key": key}})
+            sent: dict[str, Any] = yield ApiStep("send_message", {"body": body, "headers": {"Idempotency-Key": key}})
         except PhotonToolError as error:
             if error.code == "UNSUPPORTED_CONTENT" and len(parts) > 1:
                 # Seen on shared iMessage lines and Telegram: each part alone is accepted, the group is not.
