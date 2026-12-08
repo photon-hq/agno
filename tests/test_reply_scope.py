@@ -193,3 +193,24 @@ async def test_a_tool_reply_inside_a_real_agno_run_replaces_the_automatic_answer
     [(text, sender, key)] = sent(sends)
     assert (text, sender) == ("replied with a tool", LINE)
     assert key.startswith("evt_1.") and key != "evt_1.reply"
+
+
+@pytest.mark.parametrize(
+    "platform,parent", [("slack", "pho_msg_root"), ("imessage", None)], ids=["slack-thread", "other-platform"]
+)
+async def test_a_tool_reply_goes_to_the_thread_being_answered(
+    make_client: ClientFactory, sends: respx.Route, platform: str, parent: str | None
+) -> None:
+    client = make_client()
+    tools = PhotonTools(client)
+
+    async def reply_with_a_tool(run: dict[str, Any]) -> None:
+        assert "error" not in json.loads(await tools.asend_message(SPACE, text="in the thread"))
+
+    raw = event_json(
+        {"type": "text", "text": "hi", "mentions": [LINE]}, platform=platform, parent_message_id="pho_msg_root"
+    )
+    await PhotonResponder(FakeEntity(during_run=reply_with_a_tool).agent, client).handle(PhotonEvent.from_api(raw))
+
+    [call] = sends.calls
+    assert json.loads(call.request.content).get("parentMessageId") == parent

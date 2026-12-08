@@ -4,7 +4,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-Platform = Literal["imessage", "sms", "whatsapp", "whatsapp_business", "email", "telegram"]
+Platform = Literal["imessage", "sms", "whatsapp", "whatsapp_business", "email", "telegram", "slack"]
 
 
 class EmailOptions(BaseModel):

@@ -5,13 +5,13 @@ build-backend = "hatchling.build"
 [project]
 name = "agno-photon"
 version = "0.1.2"
-description = "Photon messaging for Agno agents: iMessage, SMS, WhatsApp, email and Telegram tools, inbound replies, and an AgentOS interface."
+description = "Photon messaging for Agno agents: iMessage, SMS, WhatsApp, email, Telegram and Slack tools, inbound replies, and an AgentOS interface."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 authors = [{ name = "Photon" }]
-keywords = ["agno", "photon", "imessage", "sms", "whatsapp", "telegram", "agents"]
+keywords = ["agno", "photon", "imessage", "sms", "whatsapp", "telegram", "slack", "agents"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Developers",

@@ -5,7 +5,7 @@ import logging
 from collections import OrderedDict
 from contextlib import AbstractContextManager, nullcontext, suppress
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Union, get_args
+from typing import TYPE_CHECKING, Any, Literal, Union, get_args
 
 from pydantic import BaseModel
 
@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from agno.team import RemoteTeam, Team
     from agno.workflow import Workflow
 
-__all__ = ["DEFAULT_ERROR_MESSAGE", "Entity", "PhotonResponder"]
+__all__ = ["DEFAULT_ERROR_MESSAGE", "Entity", "PhotonResponder", "RespondTo"]
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +32,9 @@ _RECENT_EVENTS = 1024
 
 Entity = Union["Agent", "RemoteAgent", "Team", "RemoteTeam", "Workflow"]
 """What answers: an Agno Agent, Team, or Workflow, or a remote Agent or Team."""
+
+RespondTo = Literal["mentions", "all"]
+"""Which messages in a group space are answered: those that mention the line, or all of them."""
 
 
 @dataclass(frozen=True)
@@ -71,8 +74,8 @@ def _run_error(response: Any) -> str | None:
 
 
 def _inbound(messages: list[PhotonMessage], attachment_ids: list[str], reach: Reach) -> dict[str, Any]:
-    """What the model needs to know about the messages it is answering (one sender, one space), and
-    what its Photon tools may act on."""
+    """What the model needs to know about the messages it is answering (one sender, one conversation),
+    and what its Photon tools may act on."""
     latest = messages[-1]
     inbound: dict[str, Any] = {
         "space_id": latest.space_id,
@@ -81,6 +84,8 @@ def _inbound(messages: list[PhotonMessage], attachment_ids: list[str], reach: Re
         "sender_id": latest.sender_id,
         "reach": reach,
     }
+    if latest.thread_id:
+        inbound["thread_id"] = latest.thread_id
     if len(messages) > 1:
         inbound["message_ids"] = [message.id for message in messages]
     if attachment_ids:
@@ -93,14 +98,18 @@ class PhotonResponder:
 
     Pass ``handle_batch`` to ``PhotonEventStream.listen_batches`` (recommended: a caption and its
     photo are answered together), or ``handle`` to ``PhotonEventStream.listen`` or a webhook route.
-    Inbound text, attachment, and group messages are answered; other events are skipped.
+    Inbound text, attachment, and group messages are answered; other events are skipped. In a group
+    space on a platform that reports mentions, such as a Slack channel, only messages that mention
+    the line are answered, unless ``respond_to="all"``.
 
     Each run gets ``user_id`` = sender, ``session_id`` = space, and the inbound ids as the
     ``photon`` dependency, which is added to the run's context so the model can reply with
-    ``PhotonTools``. If no tool call in the run replied to that space, the run's final content is
-    sent back. When Photon does not accept that reply for a transient reason, the event is retried
-    by sending the same reply again; the entity does not run twice. Duplicate deliveries of an
-    answered event are skipped.
+    ``PhotonTools``. On Slack each thread is its own conversation: ``session_id`` is
+    ``"<space id>:<thread root id>"``, and replies go to that thread. A top-level direct message
+    has no thread and is answered like on other platforms. If no tool call in the run
+    replied to that space, the run's final content is sent back. When Photon does not accept that
+    reply for a transient reason, the event is retried by sending the same reply again; the entity
+    does not run twice. Duplicate deliveries of an answered event are skipped.
     """
 
     def __init__(
@@ -111,6 +120,7 @@ class PhotonResponder:
         error_message: str | None = DEFAULT_ERROR_MESSAGE,
         typing_indicator: bool = False,
         reach: Reach = "conversation",
+        respond_to: RespondTo = "mentions",
     ) -> None:
         """Create a responder.
 
@@ -125,14 +135,22 @@ class PhotonResponder:
                 agent read other conversations, find users, or message anyone else. ``"project"`` lets
                 them act on the whole project; use it only when everyone who can message the line is
                 trusted.
+            respond_to: Which messages in a group space are answered. ``"mentions"`` (default) answers
+                only those that mention the line, on platforms that report mentions, such as Slack;
+                where the platform does not report them, as in iMessage and WhatsApp groups, every
+                message is answered. Direct messages are always answered. ``"all"`` answers every
+                message.
         """
         if reach not in get_args(Reach):
             raise ValueError(f"reach must be one of {get_args(Reach)}, not {reach!r}")
+        if respond_to not in get_args(RespondTo):
+            raise ValueError(f"respond_to must be one of {get_args(RespondTo)}, not {respond_to!r}")
         self.entity = entity
         self.client = client or PhotonClient()
         self.error_message = error_message
         self.typing_indicator = typing_indicator
         self.reach = reach
+        self.respond_to = respond_to
         self._recent: OrderedDict[str, None] = OrderedDict()
         self._in_flight: set[str] = set()
         self._unsent: OrderedDict[str, _Reply] = OrderedDict()
@@ -149,12 +167,13 @@ class PhotonResponder:
     async def handle_batch(self, events: list[PhotonEvent]) -> dict[str, Disposition]:
         """Answer a batch of events. Pass to ``PhotonEventStream.listen_batches``.
 
-        Consecutive messages from the same sender in the same space become one run, so a photo
+        Consecutive messages from the same sender in the same conversation become one run, so a photo
         sent with a caption (two messages on iMessage) is answered once, with both. In a group
-        space, another person's message in between starts a new run, keeping turns in order.
+        space, another person's message in between starts a new run, keeping turns in order. A
+        conversation is a space, or on Slack a thread in a space.
         """
         groups: list[list[PhotonEvent]] = []
-        open_group: dict[str, list[PhotonEvent]] = {}  # space id -> its latest group
+        open_group: dict[str, list[PhotonEvent]] = {}  # conversation key -> its latest group
         results: dict[str, Disposition] = {}
         for event in events:
             if event.id in results:
@@ -165,15 +184,17 @@ class PhotonResponder:
                 continue
             if not message.agent_user_id or message.sender_id == message.agent_user_id:
                 continue
+            if self.respond_to == "mentions" and not message.is_addressed_to_agent():
+                continue
             if event.id in self._recent:
                 results[event.id] = Disposition.HANDLED
                 continue
             if event.id in self._in_flight:
                 results[event.id] = Disposition.RETRY
                 continue
-            group = open_group.get(message.space_id)
+            group = open_group.get(message.conversation_key)
             if group is None or group[-1].message.sender_id != message.sender_id:  # type: ignore[union-attr]
-                group = open_group[message.space_id] = []
+                group = open_group[message.conversation_key] = []
                 groups.append(group)
             group.append(event)
         for group in groups:
@@ -204,7 +225,7 @@ class PhotonResponder:
         messages = [e.message for e in events if e.message is not None]
         message = messages[-1]
         assert message.agent_user_id is not None
-        target = ReplyTarget(event.id, message.space_id, message.agent_user_id)
+        target = ReplyTarget(event.id, message.space_id, message.agent_user_id, message.thread_id)
         await self._typing(target, True)
         try:
             attachment_ids = [attachment for message in messages for attachment in message.attachment_ids()]
@@ -221,7 +242,7 @@ class PhotonResponder:
                 response = await self.entity.arun(
                     text,
                     user_id=message.sender_id,
-                    session_id=message.space_id,
+                    session_id=message.conversation_key,
                     # The model sees ids only through its context: PhotonTools needs space_id to reply.
                     dependencies={"photon": _inbound(messages, attachment_ids, self.reach)},
                     add_dependencies_to_context=True,
@@ -261,7 +282,7 @@ class PhotonResponder:
             await api.arun(
                 api.send(
                     target.space_id,
-                    MessageContent.prepare(reply.text),
+                    MessageContent.prepare(reply.text, parent_message_id=target.thread_id),
                     sender_id=target.agent_user_id,
                     idempotency_key=reply.idempotency_key,
                 )

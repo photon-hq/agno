@@ -143,7 +143,8 @@ class DeliveryLedger:
 
 
 class SpaceDispatch:
-    """Run each space's batches in order, with a shared limit on active handlers."""
+    """Run each conversation's batches in order, with a shared limit on active handlers. A conversation
+    is a space, or on Slack a thread in a space, so two threads of one channel run side by side."""
 
     def __init__(
         self,
@@ -166,7 +167,7 @@ class SpaceDispatch:
         spaces: dict[str | None, list[Delivery]] = {}
         for item in batch:
             message = item.event.message
-            key = message.space_id if message is not None else None
+            key = message.conversation_key if message is not None else None
             spaces.setdefault(key, []).append(item)
 
         for key, items in spaces.items():

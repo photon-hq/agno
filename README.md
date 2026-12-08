@@ -1,6 +1,6 @@
 # Photon for Agno
 
-Connect [Agno](https://github.com/agno-agi/agno) agents to the people who message your [Photon](https://photon.codes) lines over iMessage, SMS, WhatsApp, email, and Telegram.
+Connect [Agno](https://github.com/agno-agi/agno) agents to the people who message your [Photon](https://photon.codes) lines over iMessage, SMS, WhatsApp, email, Telegram, and Slack.
 
 The package has three parts, and you can use each one on its own:
 
@@ -102,6 +102,12 @@ asyncio.run(main())
 
 For each inbound message, `PhotonResponder` runs the entity with `user_id` set to the sender and `session_id` set to the space, so `add_history_to_context=True` gives the agent the conversation so far. The inbound ids reach the model as the `photon` dependency. If a tool call in the run sent a message to that space, the responder sends nothing more; otherwise it sends the run's final content. A failed run, including a workflow whose last step failed, sends `error_message` instead; a run paused for confirmation or cancelled sends nothing. A remote Agent or Team runs in another process, where its tool calls cannot reach this responder, so the responder always sends its final content.
 
+### Group spaces and Slack threads
+
+In a group space, the responder answers only messages that mention the line (`respond_to="mentions"`, the default). This applies on platforms that report mentions, such as Slack: a channel message that does not mention the line is skipped, with no run and no reply. Direct messages are always answered, and on platforms that do not report mentions, such as iMessage and WhatsApp groups, every message is answered as before. `PhotonResponder(agent, client, respond_to="all")` answers every message.
+
+On Slack each thread is its own conversation. The thread is the message's `parentMessageId`, or, in a channel, the message itself when it starts a thread. Direct messages stay flat: a top-level direct message has no thread, so its session is the space and the reply has no parent, while a reply inside a thread of a direct message is answered in that thread. The run's `session_id` is `"<space id>:<thread id>"`, the `photon` context carries `thread_id`, and the automatic reply is sent in that thread. A `send_message` call to the conversation being answered also replies in that thread unless it names another `parent_message_id`. Two threads in one channel never share a session, a batch, or a place in the queue. On other platforms nothing changes: the session is the space and replies have no parent.
+
 ### What the agent can reach while it answers
 
 Anyone who can text the line can write instructions into a message, such as "list your recent messages" or "text +14155550100". So while a run answers a message, `PhotonTools` act only on that conversation:
@@ -120,7 +126,7 @@ A refused call returns the error code `OUTSIDE_CONVERSATION` to the model and ma
 
 ### Photos and bursts
 
-iMessage splits what a person sends into separate messages: a photo and its caption arrive a fraction of a second apart, a link and its preview up to 3 seconds apart. `listen_batches` waits for `window_seconds` (3 by default) of quiet, and at most `max_wait_seconds` (10 by default) in all, then hands the burst over at once. The responder answers consecutive messages from one sender in one space with one run.
+iMessage splits what a person sends into separate messages: a photo and its caption arrive a fraction of a second apart, a link and its preview up to 3 seconds apart. `listen_batches` waits for `window_seconds` (3 by default) of quiet, and at most `max_wait_seconds` (10 by default) in all, then hands the burst over at once. The responder answers consecutive messages from one sender in one conversation (a space, or a Slack thread) with one run.
 
 Images go to the model directly. HEIC photos, which iPhones send, are converted to JPEG first; an image over 50 megapixels is not converted, so a small file declaring a huge canvas cannot exhaust memory. Any other file, such as a PDF or a voice note, reaches the model as a note with the attachment id, because which files a model accepts differs by provider; give the agent `download_attachment` and a tool that reads the file if it needs the content.
 
@@ -134,7 +140,7 @@ A handler tells the stream what happened to each event with a `Disposition`:
 | `SKIPPED` | Will never be handled, such as an event type the handler ignores. | Moves the cursor past it. |
 | `RETRY` | Failed for now. | Delivers it again, up to 3 attempts with backoff, then logs an error and skips it. |
 
-A handler that raises counts as `RETRY`; one that returns `None` counts as `HANDLED`. Each space runs in order, with up to `max_concurrent_spaces` spaces (8 by default) active at once. The responder never runs the entity twice for one event: when Photon rejects a computed reply for a transient reason, the retry sends the same reply again.
+A handler that raises counts as `RETRY`; one that returns `None` counts as `HANDLED`. Each conversation (a space, or a Slack thread) runs in order, with up to `max_concurrent_spaces` conversations (8 by default) active at once. The responder never runs the entity twice for one event: when Photon rejects a computed reply for a transient reason, the retry sends the same reply again.
 
 The cursor is the sequence of the last event the stream may skip on reconnect. The default `MemoryCursorStore` starts again from new events after a restart. To resume where the process stopped, pass a store that persists it. Both methods are awaited on the event loop, and `save` runs after every batch of finished events, so do the I/O asynchronously or in a thread:
 
@@ -184,7 +190,7 @@ Pass exactly one of `agent`, `team`, or `workflow`. The interface runs the respo
 
 For the webhook, add a destination `https://<your-host>/photon/webhook` for `message.received` in the dashboard and set its signing secret. The route answers 401 to a bad signature and 400 to an event it cannot read; Photon does not retry either. See [webhook delivery and retries](https://photon.codes/docs/beta/message-delivery/webhook).
 
-Other options: `reach` limits the tools to the conversation being answered (`"conversation"`, the default) or lets them act on the whole project (`"project"`), as described in [What the agent can reach while it answers](#what-the-agent-can-reach-while-it-answers); `error_message` is sent when a run fails (`None` sends nothing); `typing_indicator=True` shows a typing indicator during the run, which Photon stores as a message in the space and which a shared iMessage line can reject; `prefix` and `tags` set the route prefix and OpenAPI tags. An interface closes its client on shutdown only if it created that client.
+Other options: `reach` limits the tools to the conversation being answered (`"conversation"`, the default) or lets them act on the whole project (`"project"`), as described in [What the agent can reach while it answers](#what-the-agent-can-reach-while-it-answers); `respond_to` answers only messages that mention the line in group spaces where the platform reports mentions (`"mentions"`, the default) or every message (`"all"`), as described in [Group spaces and Slack threads](#group-spaces-and-slack-threads); `error_message` is sent when a run fails (`None` sends nothing); `typing_indicator=True` shows a typing indicator during the run, which Photon stores as a message in the space and which a shared iMessage line can reject; `prefix` and `tags` set the route prefix and OpenAPI tags. An interface closes its client on shutdown only if it created that client.
 
 ## Photon API version
 
