@@ -81,6 +81,8 @@ def test_slack_messages_carry_their_space_kind_and_thread() -> None:
     top = PhotonMessage.from_api(event_json(platform="slack", space_kind="group")["data"]["object"])
     reply = PhotonMessage.from_api(event_json(platform="slack", parent_message_id="pho_msg_root")["data"]["object"])
     other = PhotonMessage.from_api(event_json(space_kind="direct", parent_message_id="pho_msg_root")["data"]["object"])
+    dm = PhotonMessage.from_api(event_json(platform="slack", space_kind="direct")["data"]["object"])
+    unknown_kind = PhotonMessage.from_api(event_json(platform="slack")["data"]["object"])
 
     assert (top.space_kind, top.thread_id, top.conversation_key) == ("group", "pho_msg_evt_1", f"{SPACE}:pho_msg_evt_1")
     assert (reply.space_kind, reply.thread_id, reply.conversation_key) == (
@@ -89,6 +91,8 @@ def test_slack_messages_carry_their_space_kind_and_thread() -> None:
         f"{SPACE}:pho_msg_root",
     )
     assert (other.space_kind, other.thread_id, other.conversation_key) == ("direct", None, SPACE)
+    assert (dm.thread_id, dm.conversation_key) == (None, SPACE)
+    assert (unknown_kind.thread_id, unknown_kind.conversation_key) == (None, SPACE)
 
 
 @pytest.mark.parametrize(

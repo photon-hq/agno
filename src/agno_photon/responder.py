@@ -105,7 +105,8 @@ class PhotonResponder:
     Each run gets ``user_id`` = sender, ``session_id`` = space, and the inbound ids as the
     ``photon`` dependency, which is added to the run's context so the model can reply with
     ``PhotonTools``. On Slack each thread is its own conversation: ``session_id`` is
-    ``"<space id>:<thread root id>"``, and replies go to that thread. If no tool call in the run
+    ``"<space id>:<thread root id>"``, and replies go to that thread. A top-level direct message
+    has no thread and is answered like on other platforms. If no tool call in the run
     replied to that space, the run's final content is sent back. When Photon does not accept that
     reply for a transient reason, the event is retried by sending the same reply again; the entity
     does not run twice. Duplicate deliveries of an answered event are skipped.

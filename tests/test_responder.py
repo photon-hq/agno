@@ -250,14 +250,29 @@ async def test_a_slack_message_that_mentions_the_line_is_answered_in_its_thread(
     ],
     ids=["slack-dm", "dm-without-mentions", "space-kind-missing"],
 )
-async def test_a_direct_message_is_answered_without_a_mention(
+async def test_a_direct_message_is_answered_without_a_mention_and_stays_flat(
     make_responder: ResponderFactory, replies: respx.Route, event: PhotonEvent
 ) -> None:
     entity = FakeEntity()
 
     assert await make_responder(entity).handle(event) is Disposition.HANDLED
 
-    assert len(entity.runs) == 1 and parents(replies) == ["pho_msg_evt_1"]
+    [run] = entity.runs
+    assert run["session_id"] == SPACE and "thread_id" not in run["dependencies"]["photon"]
+    assert parents(replies) == [None]
+
+
+async def test_a_reply_in_a_slack_dm_thread_is_answered_in_that_thread(
+    make_responder: ResponderFactory, replies: respx.Route
+) -> None:
+    entity = FakeEntity()
+    event = slack(mentioning(), space_kind="direct", parent_message_id="pho_msg_root")
+
+    assert await make_responder(entity).handle(event) is Disposition.HANDLED
+
+    [run] = entity.runs
+    assert run["session_id"] == f"{SPACE}:pho_msg_root" and run["dependencies"]["photon"]["thread_id"] == "pho_msg_root"
+    assert parents(replies) == ["pho_msg_root"]
 
 
 async def test_a_group_on_a_platform_without_mentions_is_answered_as_before(

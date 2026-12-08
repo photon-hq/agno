@@ -107,11 +107,14 @@ class PhotonMessage(BaseModel):
 
     @property
     def thread_id(self) -> str | None:
-        """The root message of the Slack thread this message is in: its parent, or the message itself
-        when it starts a thread. ``None`` on other platforms, which have no threads to reply in."""
+        """The root message of the Slack thread this message is in: its parent, or, outside a direct
+        space, the message itself, which starts a thread. ``None`` for a top-level direct message, which
+        stays flat (a missing space kind counts as direct), and on other platforms."""
         if self.platform != "slack":
             return None
-        return self.parent_message_id if _nonempty_string(self.parent_message_id) else self.id
+        if _nonempty_string(self.parent_message_id):
+            return self.parent_message_id
+        return None if self.space_kind in (None, "direct") else self.id
 
     @property
     def conversation_key(self) -> str:
