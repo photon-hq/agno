@@ -23,11 +23,13 @@ Reach = Literal["conversation", "project"]
 
 @dataclass(frozen=True)
 class ReplyTarget:
-    """Where a reply to one inbound message goes, and who sends it."""
+    """Where a reply to one inbound message goes, and who sends it. ``thread_id`` is the Slack thread
+    root a reply is sent under; ``None`` on other platforms."""
 
     event_id: str
     space_id: str
     agent_user_id: str
+    thread_id: str | None = None
 
 
 def event_key(event_id: str, suffix: str) -> str:

@@ -1,4 +1,4 @@
-"""PhotonTools: let an agent message people over iMessage, SMS, WhatsApp, email, and Telegram."""
+"""PhotonTools: let an agent message people over iMessage, SMS, WhatsApp, email, Telegram, and Slack."""
 
 import json
 import tempfile
@@ -160,10 +160,13 @@ class PhotonTools(Toolkit):
         files = []
         for source in sources:
             files.append((yield from api.prepare_attachment(source, self._attachment_policy.origins)))
+        scope = current_reply(self.client.project_id, space_id)
+        if not parent_message_id and scope is not None:
+            # A reply to a Slack thread stays in that thread unless the model names another parent.
+            parent_message_id = scope.target.thread_id
         content = MessageContent.prepare(
             text, format=format, parent_message_id=parent_message_id, attachments=files, email=email, telegram=telegram
         )
-        scope = current_reply(self.client.project_id, space_id)
         if scope is None:
             sent = yield from api.send(space_id, content)
             return project_sent(sent)
@@ -299,11 +302,12 @@ class PhotonTools(Toolkit):
     # -- tools ---------------------------------------------------------------
 
     def create_or_get_user(self, platform: Platform, handle: str) -> str:
-        """Find or create the Photon user for a phone number, email address, or username.
+        """Find or create the Photon user for a phone number, email address, username, or Slack member ID.
 
         Args:
             platform: The platform to reach them on.
-            handle: Phone number in E.164 form (+14155550100), email address, or platform username.
+            handle: Phone number in E.164 form (+14155550100), email address, platform username, or Slack
+                member ID (U0123ABCD).
 
         Returns:
             str: JSON user {id, platform, kind, handle, createdAt}.
@@ -368,7 +372,7 @@ class PhotonTools(Toolkit):
 
         Args:
             platform: Only conversations on this platform.
-            participant_handle: Only conversations with this phone number, email, or username.
+            participant_handle: Only conversations with this phone number, email, username, or Slack member ID.
             participant_id: Only conversations with this user id.
             page_size: Items per page, at most 100.
             page_token: nextPageToken from the previous page.
@@ -410,7 +414,8 @@ class PhotonTools(Toolkit):
             text: The message text.
             attachments: File paths under the configured directories or URLs on configured HTTPS origins.
             format: "markdown" to render markdown where the platform supports it.
-            parent_message_id: Reply to this message. On iMessage this disables SMS fallback.
+            parent_message_id: Reply to this message. On iMessage this disables SMS fallback. While answering
+                a Slack message in its conversation, defaults to the root of that message's thread.
             email: Email-only options: subject, cc, bcc, reply_to.
             telegram: Telegram-only options: rich_message, send_as.
 

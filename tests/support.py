@@ -196,17 +196,24 @@ def event_json(
     sender_id: str = HUMAN,
     receiver_id: str | None = LINE,
     space_id: str = SPACE,
+    platform: str = "imessage",
+    space_kind: str | None = None,
+    parent_message_id: str | None = None,
 ) -> JSON:
     """A Photon event envelope as the event stream and webhooks deliver it."""
     message: JSON = {
         "id": f"pho_msg_{event_id}",
-        "platform": "imessage",
+        "platform": platform,
         "space": {"id": space_id},
         "sentBy": {"id": sender_id},
         "content": dict(content),
     }
+    if space_kind is not None:
+        message["space"]["kind"] = space_kind
     if receiver_id is not None:
         message["receivedBy"] = {"id": receiver_id}
+    if parent_message_id is not None:
+        message["parentMessageId"] = parent_message_id
     return {"id": event_id, "type": type, "data": {"projectId": PROJECT, "object": message}}
 
 

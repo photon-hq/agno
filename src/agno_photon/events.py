@@ -44,8 +44,35 @@ def _content_parts(content: Any) -> list[dict[str, Any]]:
     return parts
 
 
+def _mention_ids(value: Any) -> list[str]:
+    """User ids from a ``mentions`` list: strings, or objects with an ``id`` string. Anything else is ignored."""
+    ids: list[str] = []
+    for mention in value:
+        mention_id = mention.get("id") if isinstance(mention, Mapping) else mention
+        if isinstance(mention_id, str) and mention_id.strip():
+            ids.append(mention_id)
+    return ids
+
+
+def _mentions(content: Mapping[str, Any]) -> list[str] | None:
+    """Who a message mentions, from its content and, for a group, its parts. ``None`` when the content
+    has no ``mentions`` list: the platform does not report mentions."""
+    lists = [content.get("mentions")]
+    if content.get("type") == "group":
+        lists += [part.get("mentions") for part in content.get("parts") or [] if isinstance(part, Mapping)]
+    reported = [value for value in lists if isinstance(value, list)]
+    if not reported:
+        return None
+    return list(dict.fromkeys(mention for value in reported for mention in _mention_ids(value)))
+
+
 class PhotonMessage(BaseModel):
-    """The fields of a message needed to answer it. ``agent_user_id`` is the line that received it."""
+    """The fields of a message needed to answer it. ``agent_user_id`` is the line that received it.
+
+    ``space_kind`` is the kind of its space (``"direct"``, ``"group"``, or ``"thread"``), if Photon
+    sent it. ``mentions`` are the user ids the message mentions, or ``None`` when the platform does
+    not report mentions.
+    """
 
     id: str
     platform: str
@@ -54,6 +81,8 @@ class PhotonMessage(BaseModel):
     agent_user_id: str | None = None
     content: dict[str, Any] = Field(default_factory=dict)
     parent_message_id: str | None = None
+    space_kind: str | None = None
+    mentions: list[str] | None = None
 
     @classmethod
     def from_api(cls, message: Mapping[str, Any]) -> "PhotonMessage":
@@ -63,6 +92,7 @@ class PhotonMessage(BaseModel):
         if not (_nonempty_string(message_id) and _nonempty_string(platform) and space_id and sender_id):
             raise ValueError("Missing Photon message routing identity")
         _content_parts(message.get("content"))
+        space_kind = message["space"].get("kind")
         return cls(
             id=str(message_id),
             platform=str(platform),
@@ -71,6 +101,31 @@ class PhotonMessage(BaseModel):
             agent_user_id=_related_id(message, "receivedBy"),
             content=dict(message["content"]),
             parent_message_id=message.get("parentMessageId"),
+            space_kind=space_kind if _nonempty_string(space_kind) else None,
+            mentions=_mentions(message["content"]),
+        )
+
+    @property
+    def thread_id(self) -> str | None:
+        """The root message of the Slack thread this message is in: its parent, or the message itself
+        when it starts a thread. ``None`` on other platforms, which have no threads to reply in."""
+        if self.platform != "slack":
+            return None
+        return self.parent_message_id if _nonempty_string(self.parent_message_id) else self.id
+
+    @property
+    def conversation_key(self) -> str:
+        """What one conversation is keyed by: the space, or on Slack the space and the thread root."""
+        thread_id = self.thread_id
+        return f"{self.space_id}:{thread_id}" if thread_id else self.space_id
+
+    def is_addressed_to_agent(self) -> bool:
+        """Whether the message asks for an answer: it is in a direct space, its platform does not report
+        mentions, or it mentions the line that received it. A missing space kind counts as direct."""
+        return (
+            self.space_kind in (None, "direct")
+            or self.mentions is None
+            or (self.agent_user_id is not None and self.agent_user_id in self.mentions)
         )
 
     @property

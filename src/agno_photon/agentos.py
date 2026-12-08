@@ -18,7 +18,7 @@ from agno_photon._reply import Reach
 from agno_photon.client import PhotonClient
 from agno_photon.delivery import CursorStore, Disposition
 from agno_photon.events import PhotonEvent, parse_webhook
-from agno_photon.responder import DEFAULT_ERROR_MESSAGE, PhotonResponder
+from agno_photon.responder import DEFAULT_ERROR_MESSAGE, PhotonResponder, RespondTo
 from agno_photon.stream import (
     DEFAULT_BATCH_MAX_WAIT_SECONDS,
     DEFAULT_BATCH_WINDOW_SECONDS,
@@ -64,7 +64,7 @@ Transport = EventStreamTransport | WebhookTransport
 
 
 class PhotonInterface(BaseInterface):
-    """Answer messages people send to your Photon lines (iMessage, SMS, WhatsApp, email, Telegram).
+    """Answer messages people send to your Photon lines (iMessage, SMS, WhatsApp, email, Telegram, Slack).
 
     Remote Agents and Teams reply with their final answer. Local entities can also reply with
     ``PhotonTools``.
@@ -83,6 +83,7 @@ class PhotonInterface(BaseInterface):
         error_message: str | None = DEFAULT_ERROR_MESSAGE,
         typing_indicator: bool = False,
         reach: Reach = "conversation",
+        respond_to: RespondTo = "mentions",
         prefix: str = "/photon",
         tags: list[str] | None = None,
     ) -> None:
@@ -99,6 +100,9 @@ class PhotonInterface(BaseInterface):
             typing_indicator: Show a typing indicator during the run.
             reach: What ``PhotonTools`` may act on during a run: ``"conversation"`` (default), the
                 conversation being answered, or ``"project"``. See ``PhotonResponder``.
+            respond_to: Which messages in a group space are answered: ``"mentions"`` (default), those
+                that mention the line where the platform reports mentions, or ``"all"``. See
+                ``PhotonResponder``.
             prefix: Route prefix.
             tags: OpenAPI tags.
         """
@@ -112,7 +116,12 @@ class PhotonInterface(BaseInterface):
         self.prefix = prefix
         self.tags = tags or ["Photon"]
         self.responder = PhotonResponder(
-            entity, self.client, error_message=error_message, typing_indicator=typing_indicator, reach=reach
+            entity,
+            self.client,
+            error_message=error_message,
+            typing_indicator=typing_indicator,
+            reach=reach,
+            respond_to=respond_to,
         )
         self._webhook_secret: str | None = None
         self._stream: PhotonEventStream | None = None

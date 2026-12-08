@@ -31,6 +31,7 @@ from support import (
 )
 
 from agno_photon import Disposition, PhotonEvent, PhotonResponder
+from agno_photon.agentos import PhotonInterface
 
 PHOTO = {"type": "attachment", "attachmentId": "pho_att_1"}
 CAPTIONED_PHOTO = {"type": "group", "parts": [{"type": "text", "text": "what is this?"}, PHOTO]}
@@ -179,6 +180,133 @@ async def test_turns_in_a_group_space_keep_their_order(make_responder: Responder
 
     in_group = [(run["user_id"], run["input"]) for run in entity.runs if run["session_id"] == SPACE]
     assert in_group == turns and len(entity.runs) == 4
+
+
+def slack(content: dict[str, Any] = TEXT, *, space_kind: str = "group", **fields: Any) -> PhotonEvent:
+    """A message in a Slack space; a channel unless ``space_kind`` says otherwise."""
+    return inbound(content, platform="slack", space_kind=space_kind, **fields)
+
+
+def mentioning(*user_ids: Any, text: str = "hi") -> dict[str, Any]:
+    return {"type": "text", "text": text, "mentions": list(user_ids)}
+
+
+def parents(route: respx.Route) -> list[str | None]:
+    """The parent message of each send."""
+    return [json.loads(call.request.content).get("parentMessageId") for call in route.calls]
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        slack(mentioning()),
+        slack(mentioning("pho_usr_alice", {"id": "pho_usr_carol"})),
+        slack({"type": "group", "parts": [{"type": "text", "text": "hi", "mentions": ["pho_usr_alice"]}, PHOTO]}),
+    ],
+    ids=["nobody-mentioned", "someone-else-mentioned", "someone-else-mentioned-in-a-part"],
+)
+async def test_a_slack_channel_message_that_does_not_mention_the_line_is_skipped(
+    make_responder: ResponderFactory, replies: respx.Route, event: PhotonEvent
+) -> None:
+    entity = FakeEntity()
+
+    assert await make_responder(entity).handle(event) is Disposition.SKIPPED
+
+    assert entity.runs == [] and not replies.called
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        mentioning("pho_usr_alice", LINE),
+        mentioning({"id": LINE}, 7, None),
+        {"type": "group", "parts": [{"type": "text", "text": "hi", "mentions": [LINE]}]},
+    ],
+    ids=["id", "object-among-junk", "in-a-part"],
+)
+async def test_a_slack_message_that_mentions_the_line_is_answered_in_its_thread(
+    make_responder: ResponderFactory, replies: respx.Route, content: dict[str, Any]
+) -> None:
+    entity = FakeEntity()
+    batch = [
+        slack(content, event_id="evt_top"),
+        slack(content, event_id="evt_reply", sender_id="pho_usr_carol", parent_message_id="pho_msg_root"),
+    ]
+
+    outcomes = await make_responder(entity).handle_batch(batch)
+
+    assert outcomes == {"evt_top": Disposition.HANDLED, "evt_reply": Disposition.HANDLED}
+    assert [run["session_id"] for run in entity.runs] == [f"{SPACE}:pho_msg_evt_top", f"{SPACE}:pho_msg_root"]
+    assert [run["dependencies"]["photon"]["thread_id"] for run in entity.runs] == ["pho_msg_evt_top", "pho_msg_root"]
+    assert parents(replies) == ["pho_msg_evt_top", "pho_msg_root"]
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        slack(mentioning(), space_kind="direct"),
+        slack(TEXT, space_kind="direct"),
+        inbound(mentioning(), platform="slack"),
+    ],
+    ids=["slack-dm", "dm-without-mentions", "space-kind-missing"],
+)
+async def test_a_direct_message_is_answered_without_a_mention(
+    make_responder: ResponderFactory, replies: respx.Route, event: PhotonEvent
+) -> None:
+    entity = FakeEntity()
+
+    assert await make_responder(entity).handle(event) is Disposition.HANDLED
+
+    assert len(entity.runs) == 1 and parents(replies) == ["pho_msg_evt_1"]
+
+
+async def test_a_group_on_a_platform_without_mentions_is_answered_as_before(
+    make_responder: ResponderFactory, replies: respx.Route
+) -> None:
+    entity = FakeEntity()
+
+    assert await make_responder(entity).handle(inbound(space_kind="group")) is Disposition.HANDLED
+
+    [run] = entity.runs
+    assert run["session_id"] == SPACE and "thread_id" not in run["dependencies"]["photon"]
+    assert parents(replies) == [None]
+
+
+async def test_two_slack_threads_in_one_channel_are_separate_conversations(
+    make_responder: ResponderFactory, replies: respx.Route
+) -> None:
+    entity = FakeEntity()
+    batch = [
+        slack(mentioning(LINE, text="first"), event_id="evt_1", parent_message_id="pho_msg_a"),
+        slack(mentioning(LINE, text="second"), event_id="evt_2", parent_message_id="pho_msg_b"),
+        slack(mentioning(LINE, text="third"), event_id="evt_3", parent_message_id="pho_msg_a"),
+    ]
+
+    await make_responder(entity).handle_batch(batch)
+
+    assert [(run["session_id"], run["input"]) for run in entity.runs] == [
+        (f"{SPACE}:pho_msg_a", "first\nthird"),
+        (f"{SPACE}:pho_msg_b", "second"),
+    ]
+    assert parents(replies) == ["pho_msg_a", "pho_msg_b"]
+
+
+async def test_respond_to_all_answers_messages_that_do_not_mention_the_line(
+    make_responder: ResponderFactory, replies: respx.Route
+) -> None:
+    entity = FakeEntity()
+
+    assert await make_responder(entity, respond_to="all").handle(slack(mentioning())) is Disposition.HANDLED
+
+    assert len(entity.runs) == 1 and parents(replies) == ["pho_msg_evt_1"]
+
+
+def test_respond_to_must_be_mentions_or_all(make_client: ClientFactory) -> None:
+    with pytest.raises(ValueError, match="respond_to"):
+        PhotonResponder(FakeEntity().agent, make_client(), respond_to="everyone")  # type: ignore[arg-type]
+    assert PhotonResponder(FakeEntity().agent, make_client()).respond_to == "mentions"
+    interface = PhotonInterface(agent=FakeEntity().agent, client=make_client(), respond_to="all")
+    assert interface.responder.respond_to == "all"
 
 
 @pytest.mark.parametrize(

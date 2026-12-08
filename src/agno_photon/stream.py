@@ -93,7 +93,8 @@ class PhotonEventStream:
             reconnect_delay_seconds: Wait before reconnecting, randomized by up to half either way so
                 clients dropped together do not return together; a ``retryAfterMs`` from the server
                 replaces it. Also the first retry delay for a failed handler (doubling on each retry).
-            max_concurrent_spaces: Spaces handled at once by ``listen_batches``. Each space stays in order.
+            max_concurrent_spaces: Conversations handled at once by ``listen_batches``: spaces, or on Slack
+                threads. Each conversation stays in order.
         """
         if max_pending_deliveries < 1:
             raise ValueError("max_pending_deliveries must be positive")

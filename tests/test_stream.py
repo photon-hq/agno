@@ -156,6 +156,30 @@ async def test_spaces_run_side_by_side_each_in_order_and_the_checkpoint_follows_
     assert starts == [10, 12, 13, 11]
 
 
+async def test_slack_threads_in_one_channel_run_side_by_side(
+    make_stream: StreamFactory, server: LoopbackStream
+) -> None:
+    cursor = WatchedCursor()
+    started: asyncio.Queue[int | None] = asyncio.Queue()
+    release = asyncio.Event()
+
+    async def handler(batch: list[PhotonEvent]) -> None:
+        started.put_nowait(batch[0].seq)
+        await release.wait()
+
+    stream = make_stream(cursor_store=cursor, max_concurrent_spaces=2)
+    async with running(stream, stream.listen_batches(handler, window_seconds=0)):
+        sid, _ = await server.subscribed()
+        try:
+            for seq, root in ((1, "pho_msg_a"), (2, "pho_msg_b")):
+                event = event_json(event_id=f"evt_{seq}", platform="slack", parent_message_id=root)
+                await server.deliver(sid, event, seq)
+            assert {await asyncio.wait_for(started.get(), TIMEOUT) for _ in range(2)} == {1, 2}
+        finally:
+            release.set()
+        await cursor.reaches(2)
+
+
 async def test_close_waits_for_running_spaces_and_starts_no_waiting_work(
     make_stream: StreamFactory, server: LoopbackStream
 ) -> None:

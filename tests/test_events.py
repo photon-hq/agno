@@ -51,6 +51,47 @@ def test_event_carries_its_identity_position_and_message() -> None:
 
 
 @pytest.mark.parametrize(
+    "content,mentions",
+    [
+        ({"type": "text", "text": "hi"}, None),
+        ({"type": "text", "text": "hi", "mentions": "pho_usr_a"}, None),
+        ({"type": "text", "text": "hi", "mentions": []}, []),
+        (
+            {"type": "text", "text": "hi", "mentions": ["pho_usr_a", {"id": "pho_usr_b"}, {"name": "c"}, 3, ""]},
+            ["pho_usr_a", "pho_usr_b"],
+        ),
+        (
+            {"type": "group", "mentions": ["pho_usr_a"], "parts": [{"type": "text", "text": "hi", "mentions": []}]},
+            ["pho_usr_a"],
+        ),
+        (
+            {"type": "group", "parts": [{"type": "text", "text": "hi", "mentions": [{"id": "pho_usr_b"}]}]},
+            ["pho_usr_b"],
+        ),
+    ],
+    ids=["not-reported", "not-a-list", "nobody", "ids-objects-and-junk", "top-level-and-part", "in-a-part"],
+)
+def test_mentions_are_read_from_the_content_and_its_parts(content: dict[str, Any], mentions: list[str] | None) -> None:
+    message = PhotonMessage.from_api(event_json(content)["data"]["object"])
+
+    assert message.mentions == mentions
+
+
+def test_slack_messages_carry_their_space_kind_and_thread() -> None:
+    top = PhotonMessage.from_api(event_json(platform="slack", space_kind="group")["data"]["object"])
+    reply = PhotonMessage.from_api(event_json(platform="slack", parent_message_id="pho_msg_root")["data"]["object"])
+    other = PhotonMessage.from_api(event_json(space_kind="direct", parent_message_id="pho_msg_root")["data"]["object"])
+
+    assert (top.space_kind, top.thread_id, top.conversation_key) == ("group", "pho_msg_evt_1", f"{SPACE}:pho_msg_evt_1")
+    assert (reply.space_kind, reply.thread_id, reply.conversation_key) == (
+        None,
+        "pho_msg_root",
+        f"{SPACE}:pho_msg_root",
+    )
+    assert (other.space_kind, other.thread_id, other.conversation_key) == ("direct", None, SPACE)
+
+
+@pytest.mark.parametrize(
     "raw",
     [
         without(event_json(), "data", "object", "sentBy"),
