@@ -44,7 +44,7 @@ os = [
 
 [[package]]
 name = "agno-photon"
-version = "0.1.2"
+version = "0.1.3"
 source = { editable = "." }
 dependencies = [
     { name = "agno" },
@@ -78,7 +78,7 @@ requires-dist = [
     { name = "agno", extras = ["os"], marker = "extra == 'agentos'", specifier = ">=3.2.1,<4" },
     { name = "aiohttp", specifier = ">=3.11,<4" },
     { name = "httpx", specifier = ">=0.28.1,<1" },
-    { name = "photonhq-api", specifier = ">=0.10.0,<0.11" },
+    { name = "photonhq-api", specifier = ">=0.11.0,<0.12" },
     { name = "pillow", specifier = ">=11.1" },
     { name = "pillow-heif", specifier = ">=1.1" },
     { name = "pydantic", specifier = ">=2.13.5,<3" },
@@ -1279,7 +1279,7 @@ wheels = [
 
 [[package]]
 name = "photonhq-api"
-version = "0.10.0"
+version = "0.11.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "email-validator" },
@@ -1287,9 +1287,9 @@ dependencies = [
     { name = "pydantic" },
     { name = "standardwebhooks" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/20/42/5fb5b5891be8084ad3305d41c199c63bf879e2714887a1c37d2a1fad5197/photonhq_api-0.10.0.tar.gz", hash = "sha256:64a6d69797000674cf879faed27c950b1d35e0cd620662d336ddf323315327cb", size = 244670, upload-time = "2026-12-05T08:34:20.143Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5a/a6/d92145c7b365fce660465a314c343a5b76465ef13336b385f2c1c4f0dfaa/photonhq_api-0.11.0.tar.gz", hash = "sha256:c03893b9b08538b6d6e44d7997972995325c66b7c90227e123af36dca6982a80", size = 258017, upload-time = "2026-12-09T08:54:12.103Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f9/87/2ac732e71f82bc22667452789217e1cc9146222f6fbe44eb0489f82dc7bf/photonhq_api-0.10.0-py3-none-any.whl", hash = "sha256:b53454b8631ac7d00d8386b133a5d7da49d740cf545848102105dad81d4724a9", size = 240246, upload-time = "2026-12-05T08:34:18.623Z" },
+    { url = "https://files.pythonhosted.org/packages/1f/1f/35045f7c51c187b36947fa27a8429e55b62728790896cae0f64bc2c21a73/photonhq_api-0.11.0-py3-none-any.whl", hash = "sha256:99902824bdeaea7a118f8e2ea047f91bd45af5e5230a38ae3b86992e69dbd9ea", size = 253641, upload-time = "2026-12-09T08:54:10.618Z" },
 ]
 
 [[package]]
