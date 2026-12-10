@@ -111,24 +111,13 @@ def tools(make_client: ClientFactory) -> PhotonTools:
             attachment_json(),
         ),
         (
-            "mark_message_read",
-            {"message_id": "pho_msg_1"},
-            "POST",
-            "/messages/pho_msg_1/read",
-            {},
-            None,
-            True,
-            202,
-            message_json(),
-        ),
-        (
             "set_space_typing",
             {"space_id": SPACE, "typing": False},
             "POST",
-            f"/spaces/{SPACE}/typing",
+            "/messages",
             {},
-            {"senderId": LINE, "typing": False},
-            False,
+            {"spaceId": SPACE, "senderId": LINE, "content": {"type": "typing", "active": False}},
+            True,
             202,
             typing_json(False),
         ),
@@ -170,6 +159,24 @@ def test_tool_makes_one_photon_request(
     assert request.headers["authorization"] == f"Bearer {API_KEY}"
     assert request.headers["photon-version"] == API_VERSION
     assert bool(request.headers.get("idempotency-key")) is idempotent
+
+
+def test_a_read_receipt_replies_to_the_message_it_marks_read(tools: PhotonTools, photon: respx.MockRouter) -> None:
+    photon.get(api_url("/messages/pho_msg_1")).respond(json=message_json("pho_msg_1", sender_id=HUMAN))
+    sends = photon.post(api_url("/messages")).respond(
+        202, json=message_json("pho_msg_receipt", content={"type": "message.read"})
+    )
+
+    assert json.loads(tools.mark_message_read("pho_msg_1")) == {"messageId": "pho_msg_1", "read": True}
+
+    request = sends.calls.last.request
+    assert json.loads(request.content) == {
+        "spaceId": SPACE,
+        "senderId": LINE,
+        "parentMessageId": "pho_msg_1",
+        "content": {"type": "message.read"},
+    }
+    assert request.headers.get("idempotency-key")
 
 
 def test_get_space_shows_participants_as_they_are_now(tools: PhotonTools, photon: respx.MockRouter) -> None:
@@ -236,7 +243,7 @@ def test_platform_names_are_photon_platforms() -> None:
             "/messages",
             page(
                 [
-                    message_json("pho_msg_typing", content={"type": "space.typing.update", "typing": True}),
+                    message_json("pho_msg_typing", content={"type": "typing", "active": True}),
                     message_json("pho_msg_1", sender_id=HUMAN),
                     message_json("pho_msg_read", content={"type": "message.read"}),
                 ],

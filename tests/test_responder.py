@@ -266,20 +266,26 @@ async def test_a_photo_served_before_its_final_bytes_is_downloaded_again(
 
 @pytest.mark.parametrize("enabled,accepted", [(False, True), (True, True), (True, False)])
 async def test_typing_indicator_is_opt_in_and_best_effort(
-    make_responder: ResponderFactory, photon: respx.MockRouter, replies: respx.Route, enabled: bool, accepted: bool
+    make_responder: ResponderFactory, photon: respx.MockRouter, enabled: bool, accepted: bool
 ) -> None:
-    typing = photon.post(api_url(f"/spaces/{SPACE}/typing")).mock(
+    typing = photon.post(api_url("/messages"), json__content__type="typing").mock(
         side_effect=lambda request: (
-            httpx.Response(202, json=typing_json(json.loads(request.content)["typing"]))
+            httpx.Response(202, json=typing_json(json.loads(request.content)["content"]["active"]))
             if accepted
-            else problem(422, code="OPERATION_UNAVAILABLE", title="No typing on this line")
+            else problem(422, code="UNSUPPORTED_CONTENT", title="No typing on this line")
         )
     )
+    replies = photon.post(api_url("/messages")).respond(202, json=message_json())
 
     await make_responder(FakeEntity(), typing_indicator=enabled).handle(inbound())
 
     assert [json.loads(call.request.content) for call in typing.calls] == (
-        [{"senderId": LINE, "typing": True}, {"senderId": LINE, "typing": False}] if enabled else []
+        [
+            {"spaceId": SPACE, "senderId": LINE, "content": {"type": "typing", "active": active}}
+            for active in (True, False)
+        ]
+        if enabled
+        else []
     )
     assert replies.call_count == 1
 

@@ -106,12 +106,11 @@ async def test_a_message_from_another_conversation_is_refused_after_reading_wher
     client = make_client()
     sends = photon.post(api_url("/messages")).respond(202, json=message_json())
     photon.get(api_url("/messages/pho_msg_9")).respond(json=message_json("pho_msg_9", space_id=OTHER_SPACE))
-    read = photon.post(api_url("/messages/pho_msg_9/read")).respond(202, json=message_json("pho_msg_9"))
 
     result = await answer(client, PhotonTools(client), call)
 
     assert result == {"error": result["error"]} and result["error"]["code"] == "OUTSIDE_CONVERSATION"
-    assert not read.called and sends.call_count == 1  # the automatic reply only
+    assert sends.call_count == 1  # the automatic reply only
 
 
 async def test_a_task_the_run_left_behind_stays_confined(make_client: ClientFactory, photon: respx.MockRouter) -> None:

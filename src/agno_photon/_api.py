@@ -549,9 +549,19 @@ class Api:
         return sent
 
     def set_typing(self, space_id: str, sender_id: str, is_typing: bool) -> Plan[Any]:
-        return self.request(
-            "set_space_typing", path={"spaceId": space_id}, body={"senderId": sender_id, "typing": is_typing}
-        )
+        """Start or stop the typing indicator. Photon carries it as a ``typing`` message."""
+        body = {"spaceId": space_id, "senderId": sender_id, "content": {"type": "typing", "active": is_typing}}
+        return self.request("send_message", body=body)
+
+    def mark_read(self, space_id: str, reader_id: str, message_id: str) -> Plan[Any]:
+        """Send a read receipt: a ``message.read`` message that replies to the message read."""
+        body = {
+            "spaceId": space_id,
+            "senderId": reader_id,
+            "parentMessageId": message_id,
+            "content": {"type": "message.read"},
+        }
+        return self.request("send_message", body=body, headers={"Idempotency-Key": uuid4().hex})
 
     def attachment_bytes(self, attachment_id: str) -> Plan[tuple[bytes, dict[str, Any]]]:
         """Read an attachment and its metadata into memory, refusing files over the size limit."""
