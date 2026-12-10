@@ -290,6 +290,57 @@ async def test_typing_indicator_is_opt_in_and_best_effort(
     assert replies.call_count == 1
 
 
+@pytest.mark.parametrize("accepted", [True, False])
+async def test_read_receipts_mark_an_imessage_conversation_read_before_the_run(
+    make_responder: ResponderFactory, photon: respx.MockRouter, replies: respx.Route, accepted: bool
+) -> None:
+    reads = photon.post(api_url(f"/spaces/{SPACE}/read")).mock(
+        return_value=(
+            httpx.Response(202) if accepted else problem(422, code="OPERATION_UNAVAILABLE", title="Not supported")
+        )
+    )
+
+    reads_before_the_run: list[int] = []
+
+    async def count_reads(run: dict[str, Any]) -> None:
+        reads_before_the_run.append(reads.call_count)
+
+    entity = FakeEntity(during_run=count_reads)
+
+    assert await make_responder(entity, read_receipts=True).handle(inbound()) is Disposition.HANDLED
+
+    assert reads_before_the_run == [1]
+
+    request = reads.calls.last.request
+    assert dict(request.url.params) == {"actorId": LINE}
+    assert request.headers["idempotency-key"] == "evt_1.read"
+    assert replies.call_count == 1
+
+
+async def test_read_receipts_elsewhere_read_the_latest_message_and_are_off_by_default(
+    make_responder: ResponderFactory, photon: respx.MockRouter
+) -> None:
+    receipts = photon.post(api_url("/messages"), json__content__type="message.read").respond(
+        202, json=message_json("pho_msg_receipt", content={"type": "message.read"}, platform="whatsapp")
+    )
+    replies = photon.post(api_url("/messages")).respond(202, json=message_json(platform="whatsapp"))
+
+    await make_responder(FakeEntity()).handle(inbound(event_id="evt_0", platform="whatsapp"))
+    assert receipts.call_count == 0
+
+    await make_responder(FakeEntity(), read_receipts=True).handle(inbound(event_id="evt_1", platform="whatsapp"))
+
+    request = receipts.calls.last.request
+    assert json.loads(request.content) == {
+        "spaceId": SPACE,
+        "senderId": LINE,
+        "parentMessageId": "pho_msg_evt_1",
+        "content": {"type": "message.read"},
+    }
+    assert request.headers["idempotency-key"] == "evt_1.read"
+    assert replies.call_count == 2
+
+
 @pytest.mark.parametrize(
     "result,disposition",
     [

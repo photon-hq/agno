@@ -553,15 +553,27 @@ class Api:
         body = {"spaceId": space_id, "senderId": sender_id, "content": {"type": "typing", "active": is_typing}}
         return self.request("send_message", body=body)
 
-    def mark_read(self, space_id: str, reader_id: str, message_id: str) -> Plan[Any]:
-        """Send a read receipt: a ``message.read`` message that replies to the message read."""
+    def mark_read(
+        self, space_id: str, platform: str, reader_id: str, message_id: str, idempotency_key: str | None = None
+    ) -> Plan[Any]:
+        """Send a read receipt for a received message, the way its platform reads.
+
+        iMessage reads a whole conversation: Photon marks the space read up to the newest message
+        the line received. Other platforms read one message: a ``message.read`` message that
+        replies to it. A platform that has neither refuses the request.
+        """
+        headers = {"Idempotency-Key": idempotency_key or uuid4().hex}
+        if platform == "imessage":
+            return self.request(
+                "mark_space_read", path={"spaceId": space_id}, query={"actorId": reader_id}, headers=headers
+            )
         body = {
             "spaceId": space_id,
             "senderId": reader_id,
             "parentMessageId": message_id,
             "content": {"type": "message.read"},
         }
-        return self.request("send_message", body=body, headers={"Idempotency-Key": uuid4().hex})
+        return self.request("send_message", body=body, headers=headers)
 
     def attachment_bytes(self, attachment_id: str) -> Plan[tuple[bytes, dict[str, Any]]]:
         """Read an attachment and its metadata into memory, refusing files over the size limit."""

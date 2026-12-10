@@ -111,16 +111,17 @@ def message_json(
     sender_id: str = LINE,
     receiver_id: str | None = None,
     content: Mapping[str, Any] | None = None,
+    platform: str = "imessage",
 ) -> JSON:
     """A message the line sent, as ``send_message`` and the message reads return it."""
     message: JSON = {
         "id": message_id,
-        "platform": "imessage",
+        "platform": platform,
         "status": "accepted",
         "projectId": PROJECT,
         "space": {
             "id": space_id,
-            "platform": "imessage",
+            "platform": platform,
             "kind": "direct",
             "participantIds": [LINE, HUMAN],
             "projectId": PROJECT,
@@ -201,11 +202,12 @@ def event_json(
     sender_id: str = HUMAN,
     receiver_id: str | None = LINE,
     space_id: str = SPACE,
+    platform: str = "imessage",
 ) -> JSON:
     """A Photon event envelope as the event stream and webhooks deliver it."""
     message: JSON = {
         "id": f"pho_msg_{event_id}",
-        "platform": "imessage",
+        "platform": platform,
         "space": {"id": space_id},
         "sentBy": {"id": sender_id},
         "content": dict(content),

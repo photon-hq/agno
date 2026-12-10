@@ -60,6 +60,7 @@ async def test_tool_calls_in_the_run_act_as_the_receiving_line_and_replace_the_a
     tools = PhotonTools(client, include_tools=PhotonTools.ALL_TOOLS)
     messages = photon.get(api_url("/messages")).respond(json=page([]))
     photon.get(api_url("/messages/pho_msg_9")).respond(json=message_json("pho_msg_9", sender_id=HUMAN))
+    reads = photon.post(api_url(f"/spaces/{SPACE}/read")).respond(202)
 
     async def reply_with_tools(run: dict[str, Any]) -> None:
         for run_id in ("member-1", "member-1", "member-2"):
@@ -80,10 +81,8 @@ async def test_tool_calls_in_the_run_act_as_the_receiving_line_and_replace_the_a
     assert messages.calls.last.request.url.params["perspectiveUserId"] == LINE
     controls = [json.loads(call.request.content) for call in sends.calls]
     controls = [body for body in controls if body["content"]["type"] in {"typing", "message.read"}]
-    assert [(body["content"]["type"], body["senderId"]) for body in controls] == [
-        ("typing", LINE),
-        ("message.read", LINE),
-    ]
+    assert [(body["content"]["type"], body["senderId"]) for body in controls] == [("typing", LINE)]
+    assert [call.request.url.params["actorId"] for call in reads.calls] == [LINE]
 
 
 async def test_a_redelivered_event_repeats_its_keys_unless_the_content_changed(
