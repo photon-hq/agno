@@ -82,6 +82,7 @@ class PhotonInterface(BaseInterface):
         transport: Transport = EventStreamTransport(),
         error_message: str | None = DEFAULT_ERROR_MESSAGE,
         typing_indicator: bool = False,
+        read_receipts: bool = False,
         reach: Reach = "conversation",
         prefix: str = "/photon",
         tags: list[str] | None = None,
@@ -97,6 +98,7 @@ class PhotonInterface(BaseInterface):
             transport: ``EventStreamTransport()`` (default) or ``WebhookTransport()``.
             error_message: Sent when a run fails. ``None`` sends nothing.
             typing_indicator: Show a typing indicator during the run.
+            read_receipts: Send a read receipt for the latest message being answered. See ``PhotonResponder``.
             reach: What ``PhotonTools`` may act on during a run: ``"conversation"`` (default), the
                 conversation being answered, or ``"project"``. See ``PhotonResponder``.
             prefix: Route prefix.
@@ -112,7 +114,12 @@ class PhotonInterface(BaseInterface):
         self.prefix = prefix
         self.tags = tags or ["Photon"]
         self.responder = PhotonResponder(
-            entity, self.client, error_message=error_message, typing_indicator=typing_indicator, reach=reach
+            entity,
+            self.client,
+            error_message=error_message,
+            typing_indicator=typing_indicator,
+            read_receipts=read_receipts,
+            reach=reach,
         )
         self._webhook_secret: str | None = None
         self._stream: PhotonEventStream | None = None
