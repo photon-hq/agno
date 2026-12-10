@@ -12,6 +12,7 @@ from agno.run.base import RunContext
 from agno.team import Team
 from agno.workflow import Step, Workflow
 from support import (
+    HUMAN,
     LINE,
     SPACE,
     ClientFactory,
@@ -23,7 +24,6 @@ from support import (
     event_json,
     message_json,
     page,
-    typing_json,
 )
 
 from agno_photon import Disposition, PhotonEvent, PhotonResponder, PhotonTools
@@ -46,6 +46,8 @@ def sent(route: respx.Route) -> list[tuple[str, str, str]]:
     result = []
     for call in route.calls:
         body = json.loads(call.request.content)
+        if body["content"]["type"] in {"typing", "message.read"}:
+            continue
         text = body["content"].get("text") or body["content"]["type"]
         result.append((text, body["senderId"], call.request.headers["idempotency-key"]))
     return result
@@ -57,7 +59,7 @@ async def test_tool_calls_in_the_run_act_as_the_receiving_line_and_replace_the_a
     client = make_client()
     tools = PhotonTools(client, include_tools=PhotonTools.ALL_TOOLS)
     messages = photon.get(api_url("/messages")).respond(json=page([]))
-    typing = photon.post(api_url(f"/spaces/{SPACE}/typing")).respond(202, json=typing_json(False))
+    photon.get(api_url("/messages/pho_msg_9")).respond(json=message_json("pho_msg_9", sender_id=HUMAN))
 
     async def reply_with_tools(run: dict[str, Any]) -> None:
         for run_id in ("member-1", "member-1", "member-2"):
@@ -65,6 +67,7 @@ async def test_tool_calls_in_the_run_act_as_the_receiving_line_and_replace_the_a
             assert "error" not in json.loads(await tools.asend_message(SPACE, text="hi", run_context=context))
         assert "error" not in json.loads(await tools.alist_messages(space_id=SPACE))
         assert "error" not in json.loads(await tools.aset_space_typing(SPACE, False))
+        assert "error" not in json.loads(await tools.amark_message_read("pho_msg_9"))
 
     entity = FakeEntity(during_run=reply_with_tools)
 
@@ -75,7 +78,12 @@ async def test_tool_calls_in_the_run_act_as_the_receiving_line_and_replace_the_a
     assert first[2].startswith("evt_1.") and first[2].endswith(".1") and second[2].endswith(".2")
     assert third[2] == first[2] and second[2].rsplit(".", 1)[0] == first[2].rsplit(".", 1)[0]
     assert messages.calls.last.request.url.params["perspectiveUserId"] == LINE
-    assert json.loads(typing.calls.last.request.content)["senderId"] == LINE
+    controls = [json.loads(call.request.content) for call in sends.calls]
+    controls = [body for body in controls if body["content"]["type"] in {"typing", "message.read"}]
+    assert [(body["content"]["type"], body["senderId"]) for body in controls] == [
+        ("typing", LINE),
+        ("message.read", LINE),
+    ]
 
 
 async def test_a_redelivered_event_repeats_its_keys_unless_the_content_changed(

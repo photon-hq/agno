@@ -5,7 +5,6 @@ import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Literal
-from uuid import uuid4
 
 from agno.run.base import RunContext
 from agno.tools import Toolkit
@@ -29,7 +28,7 @@ from agno_photon.models import EmailOptions, Platform, TelegramOptions
 __all__ = ["PhotonTools"]
 
 # Records the platform stores as messages but that carry no conversation content.
-_CONTROL_CONTENT = {"space.typing.update", "message.read"}
+_CONTROL_CONTENT = {"typing", "space.typing.update", "message.read"}
 
 
 def _content_type(message: dict[str, Any]) -> str | None:
@@ -281,19 +280,27 @@ class PhotonTools(Toolkit):
         path, meta = yield from self.client._api.download_attachment(attachment_id, directory)
         return {"path": str(path), **{k: v for k, v in project_attachment(meta).items() if k != "id"}}
 
+    def _agent_user(self, space_id: str) -> Plan[str]:
+        """The project's agent user that acts in the space: the receiving line while answering."""
+        scope = current_reply(self.client.project_id, space_id)
+        if scope:
+            return scope.target.agent_user_id
+        sender_id: str = yield from self.client._api.resolve_sender(space_id)
+        return sender_id
+
     def _mark_message_read(self, message_id: str) -> Plan[Any]:
-        yield from self._confinement.require_message("mark_message_read", message_id)
-        yield from self.client._api.request(
-            "mark_message_read", path={"messageId": message_id}, headers={"Idempotency-Key": uuid4().hex}
-        )
+        api = self.client._api
+        message = yield from api.request("get_message", path={"messageId": message_id})
+        space_id: str = message["space"]["id"]
+        self._confinement.require_space("mark_message_read", space_id)
+        reader_id = yield from self._agent_user(space_id)
+        yield from api.mark_read(space_id, reader_id, message_id)
         return {"messageId": message_id, "read": True}
 
     def _set_space_typing(self, space_id: str, typing: bool) -> Plan[Any]:
         self._confinement.require_space("set_space_typing", space_id)
-        api = self.client._api
-        scope = current_reply(self.client.project_id, space_id)
-        sender_id = scope.target.agent_user_id if scope else (yield from api.resolve_sender(space_id))
-        yield from api.set_typing(space_id, sender_id, typing)
+        sender_id = yield from self._agent_user(space_id)
+        yield from self.client._api.set_typing(space_id, sender_id, typing)
         return {"spaceId": space_id, "typing": typing}
 
     # -- tools ---------------------------------------------------------------

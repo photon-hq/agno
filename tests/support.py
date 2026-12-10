@@ -83,6 +83,10 @@ def space_json(
         "projectId": PROJECT,
         "details": {},
         "metadata": {},
+        "name": None,
+        "avatar": None,
+        "background": None,
+        "reads": [],
         "createdAt": NOW,
         "updatedAt": NOW,
     }
@@ -130,6 +134,7 @@ def message_json(
         "metadata": {},
         "createdAt": NOW,
         "updatedAt": NOW,
+        "deletedAt": None,
     }
     if receiver_id is not None:
         message["receivedBy"] = _user_snapshot(receiver_id, "human")
@@ -137,8 +142,8 @@ def message_json(
 
 
 def typing_json(typing: bool) -> JSON:
-    """The typing-indicator record ``set_space_typing`` returns."""
-    record = message_json("pho_msg_typing", content={"type": "space.typing.update", "typing": typing})
+    """The typing message ``send_message`` returns for a typing indicator."""
+    record = message_json("pho_msg_typing", content={"type": "typing", "active": typing})
     del record["acceptance"]
     return {**record, "status": "dispatched", "timestamps": {"dispatchedAt": NOW}}
 
