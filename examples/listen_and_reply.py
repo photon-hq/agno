@@ -23,8 +23,9 @@ from agno.models.openai import OpenAIResponses
 
 from agno_photon import PhotonClient, PhotonEventStream, PhotonResponder, PhotonTools
 
-# One client shared by the stream, the responder, and the tools, so they share caches.
-client = PhotonClient()
+# One client shared by the stream, the responder, and the tools, so they share caches. It is on
+# the Photon API date this code is written against; Photon never picks one for you.
+client = PhotonClient(api_version="2026-07-01")
 
 agent = Agent(
     model=OpenAIResponses(id="gpt-5.6-luna"),

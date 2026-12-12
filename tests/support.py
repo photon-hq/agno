@@ -214,7 +214,7 @@ def event_json(
     }
     if receiver_id is not None:
         message["receivedBy"] = {"id": receiver_id}
-    return {"id": event_id, "type": type, "data": {"projectId": PROJECT, "object": message}}
+    return {"id": event_id, "type": type, "apiVersion": API_VERSION, "data": {"projectId": PROJECT, "object": message}}
 
 
 def signed(body: bytes, secret: str = WEBHOOK_SECRET, message_id: str = "msg_1") -> dict[str, str]:
@@ -334,7 +334,8 @@ class LoopbackStream:
 
     ``ack`` is the subscribe acknowledgement; clear ``release_ack`` to hold it. ``burst`` holds
     deliveries sent on the next subscription before its acknowledgement, so the client has them
-    all queued when it starts handing events over.
+    all queued when it starts handing events over. ``ack_errors`` are ``delivery_error`` frames sent
+    just before the acknowledgement, the way Photon reports a refused subscription.
     """
 
     def __init__(self) -> None:
@@ -349,6 +350,7 @@ class LoopbackStream:
         self.release_ack = asyncio.Event()
         self.release_ack.set()
         self.burst: list[tuple[Any, Any]] = []
+        self.ack_errors: list[JSON] = []
         self.refuse = False
 
         async def connect(sid: str, environ: JSON, auth: Any = None) -> bool:
@@ -361,6 +363,8 @@ class LoopbackStream:
             for event, meta in burst:
                 await self.sio.emit("delivery", (event, meta), to=sid)
             await self.release_ack.wait()
+            for error in self.ack_errors:
+                await self.sio.emit("delivery_error", error, to=sid)
             return self.ack
 
         async def disconnect(sid: str, *reason: Any) -> None:

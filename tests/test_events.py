@@ -9,9 +9,9 @@ from typing import Any
 
 import pytest
 from photon_api import WebhookVerificationError
-from support import HUMAN, LINE, PROJECT, SPACE, WEBHOOK_SECRET, event_json, signed
+from support import API_VERSION, HUMAN, LINE, PROJECT, SPACE, WEBHOOK_SECRET, event_json, signed
 
-from agno_photon import PhotonEvent, PhotonMessage, parse_webhook
+from agno_photon import PhotonApiVersionMismatch, PhotonEvent, PhotonMessage, parse_webhook
 
 GROUP = {
     "type": "group",
@@ -88,7 +88,7 @@ def test_events_without_identity_or_data_are_refused(raw: dict[str, Any]) -> Non
 def test_webhook_returns_a_verified_event_of_the_project(raw: dict[str, Any]) -> None:
     body = json.dumps(raw).encode()
 
-    event = parse_webhook(body, signed(body), WEBHOOK_SECRET, expected_project_id=PROJECT)
+    event = parse_webhook(body, signed(body), WEBHOOK_SECRET, api_version=API_VERSION, expected_project_id=PROJECT)
 
     assert event == PhotonEvent.from_api(raw)
 
@@ -98,7 +98,7 @@ def test_webhook_with_a_foreign_signature_is_refused() -> None:
     other_secret = "whsec_" + "b3RoZXIta2V5"
 
     with pytest.raises(WebhookVerificationError):
-        parse_webhook(body, signed(body, other_secret), WEBHOOK_SECRET)
+        parse_webhook(body, signed(body, other_secret), WEBHOOK_SECRET, api_version=API_VERSION)
 
 
 @pytest.mark.parametrize(
@@ -109,9 +109,31 @@ def test_webhook_with_a_foreign_signature_is_refused() -> None:
         json.dumps({**event_json(), "data": {**event_json()["data"], "projectId": "pho_prj_other"}}).encode(),
         json.dumps(without(event_json(), "data", "object", "receivedBy")).encode(),
         json.dumps(event_json({"type": "text", "text": ["not", "text"]})).encode(),
+        json.dumps(without(event_json(), "apiVersion")).encode(),
+        b"[]",
     ],
-    ids=["bad-json", "envelope-shape", "other-project", "missing-routing-id", "malformed-content"],
+    ids=[
+        "bad-json",
+        "envelope-shape",
+        "other-project",
+        "missing-routing-id",
+        "malformed-content",
+        "no-api-date",
+        "not-an-envelope",
+    ],
 )
 def test_webhook_refuses_a_message_it_cannot_answer(body: bytes) -> None:
-    with pytest.raises(ValueError):
-        parse_webhook(body, signed(body), WEBHOOK_SECRET, expected_project_id=PROJECT)
+    with pytest.raises(ValueError) as raised:
+        parse_webhook(body, signed(body), WEBHOOK_SECRET, api_version=API_VERSION, expected_project_id=PROJECT)
+
+    assert not isinstance(raised.value, PhotonApiVersionMismatch)
+
+
+def test_webhook_on_another_api_date_is_a_mismatch_before_its_shape_is_read() -> None:
+    # The other date's envelope need not have this date's shape, so only the date decides.
+    body = json.dumps({"id": "evt_1", "type": "message.received", "apiVersion": "2027-01-15"}).encode()
+
+    with pytest.raises(PhotonApiVersionMismatch, match="destination") as raised:
+        parse_webhook(body, signed(body), WEBHOOK_SECRET, api_version=API_VERSION, expected_project_id=PROJECT)
+
+    assert (raised.value.expected, raised.value.actual) == (API_VERSION, "2027-01-15")

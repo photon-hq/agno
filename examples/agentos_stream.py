@@ -20,7 +20,11 @@ from agno.db.sqlite import SqliteDb
 from agno.models.openai import OpenAIResponses
 from agno.os import AgentOS
 
+from agno_photon import PhotonClient
 from agno_photon.agentos import PhotonInterface
+
+# The Photon API date this code is written against. Photon never picks one for you.
+client = PhotonClient(api_version="2026-07-01")
 
 assistant = Agent(
     id="photon-assistant",
@@ -39,7 +43,7 @@ agent_os = AgentOS(
     id="photon-stream-os",
     description="AgentOS answering messages sent to a Photon line.",
     agents=[assistant],
-    interfaces=[PhotonInterface(agent=assistant)],
+    interfaces=[PhotonInterface(agent=assistant, client=client)],
 )
 app = agent_os.get_app()
 

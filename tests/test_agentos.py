@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 from typing import Any, cast
 
 import httpx
@@ -13,6 +14,7 @@ from agno.team import Team
 from fastapi.testclient import TestClient
 from support import (
     API_KEY,
+    API_VERSION,
     PROJECT,
     WEBHOOK_SECRET,
     ClientFactory,
@@ -134,6 +136,25 @@ def test_webhook_is_the_only_route_outside_agentos_auth_and_answers_verified_eve
     assert answers == (["done"] if status == 204 else [])
 
 
+def test_webhook_on_another_api_date_answers_400_and_logs_an_error(
+    client: PhotonClient, photon: respx.MockRouter, caplog: pytest.LogCaptureFixture
+) -> None:
+    replies = photon.post(api_url("/messages")).respond(202, json=message_json())
+    entity = FakeEntity()
+    interface = PhotonInterface(entity.agent, client=client, transport=WebhookTransport(secret=WEBHOOK_SECRET))
+    app = AgentOS(agents=[Agent(name="unused", model=ScriptedModel([]))], interfaces=[interface], telemetry=False)
+    body = json.dumps({**event_json(), "apiVersion": "2027-01-15"}).encode()
+
+    with TestClient(app.get_app()) as http:
+        response = http.post("/photon/webhook", content=body, headers=signed(body))
+
+    assert response.status_code == 400
+    assert entity.runs == [] and not replies.called
+    [logged] = [record for record in caplog.records if record.name == "agno_photon.agentos"]
+    assert logged.levelno == logging.ERROR
+    assert "2027-01-15" in logged.getMessage() and API_VERSION in logged.getMessage()
+
+
 def test_webhook_resends_a_reply_photon_could_not_take_without_running_again(
     client: PhotonClient, photon: respx.MockRouter
 ) -> None:
@@ -160,7 +181,8 @@ async def test_event_stream_answers_between_astart_and_aclose(
     async with LoopbackStream() as server:
         replies = photon.post(api_url("/messages", server.base_url)).respond(202, json=message_json())
         if ownership == "owned":
-            for name, value in (("PHOTON_PROJECT_ID", PROJECT), ("PHOTON_API_KEY", API_KEY)):
+            owned = (("PHOTON_PROJECT_ID", PROJECT), ("PHOTON_API_KEY", API_KEY), ("PHOTON_API_VERSION", API_VERSION))
+            for name, value in owned:
                 monkeypatch.setenv(name, value)
             monkeypatch.setenv("PHOTON_API_URL", server.base_url)
             client = None

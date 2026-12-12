@@ -7,13 +7,14 @@ from typing import Any
 
 import pytest
 import respx
-from support import API_KEY, BASE_URL, PROJECT, ClientFactory
+from support import API_KEY, API_VERSION, BASE_URL, PROJECT, ClientFactory
 
 from agno_photon import PhotonClient
 
 PHOTON_ENVIRONMENT = (
     "PHOTON_PROJECT_ID",
     "PHOTON_API_KEY",
+    "PHOTON_API_VERSION",
     "PHOTON_API_URL",
     "PHOTON_AGENT_USER_ID",
     "PHOTON_WEBHOOK_SECRET",
@@ -43,7 +44,13 @@ async def make_client() -> AsyncIterator[ClientFactory]:
     clients: list[PhotonClient] = []
 
     def make(**overrides: Any) -> PhotonClient:
-        options: dict[str, Any] = {"project_id": PROJECT, "auth": API_KEY, "base_url": BASE_URL, **overrides}
+        options: dict[str, Any] = {
+            "project_id": PROJECT,
+            "api_version": API_VERSION,
+            "auth": API_KEY,
+            "base_url": BASE_URL,
+            **overrides,
+        }
         client = PhotonClient(options.pop("project_id"), **options)
         clients.append(client)
         return client

@@ -21,13 +21,13 @@ from agno.agent import Agent
 from agno.db.sqlite import SqliteDb
 from agno.models.openai import OpenAIResponses
 
-from agno_photon import PhotonTools
+from agno_photon import PhotonClient, PhotonTools
 
 # continue_run reads the paused run back from the database, so pass the same session_id
 # to both calls.
 agent = Agent(
     model=OpenAIResponses(id="gpt-5.6-luna"),
-    tools=[PhotonTools(requires_confirmation_tools=["send_message"])],
+    tools=[PhotonTools(PhotonClient(api_version="2026-07-01"), requires_confirmation_tools=["send_message"])],
     db=SqliteDb(db_file="tmp/photon_send.db"),
 )
 
