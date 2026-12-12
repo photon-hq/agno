@@ -27,11 +27,12 @@ Create a project and an API key in the Photon dashboard, then connect a line.
 | --- | --- | --- |
 | `PHOTON_PROJECT_ID` | Yes | The project id, `pho_prj_...`. |
 | `PHOTON_API_KEY` | Yes | A project API key, `pho_sk_...`. |
+| `PHOTON_API_VERSION` | Yes, unless passed in code | The Photon API date your code is written against, such as `2026-07-01`. The package has no default; see [Photon API date](#photon-api-date). |
 | `PHOTON_AGENT_USER_ID` | No | The agent user that sends. By default each space uses the project's agent user in that space, which the package finds by reading the project's users on that platform once per process; Photon cannot filter users by kind, so set this when the project has many contacts. |
 | `PHOTON_API_URL` | No | API base URL. Defaults to `https://api.photon.codes`. |
 | `PHOTON_WEBHOOK_SECRET` | Webhook only | The signing secret of the webhook destination, `whsec_...`. |
 
-Every variable can also be passed in code: `PhotonClient(project_id=..., auth=...)`. `auth` takes an API key or a function that returns a bearer token; the function runs before every request, so it can refresh the token.
+Every variable can also be passed in code: `PhotonClient(project_id=..., api_version=..., auth=...)`; an argument wins over its variable. `auth` takes an API key or a function that returns a bearer token; the function runs before every request, so it can refresh the token.
 
 On the free shared iMessage line, add the phone number or email address your iMessage uses, then text the line first: a shared line cannot start a conversation. A shared line also rejects text and an attachment in one message, so `PhotonTools` tells the model to send them separately.
 
@@ -40,11 +41,12 @@ On the free shared iMessage line, add the phone number or email address your iMe
 ```python
 from agno.agent import Agent
 from agno.models.openai import OpenAIResponses
-from agno_photon import PhotonTools
+from agno_photon import PhotonClient, PhotonTools
 
+client = PhotonClient(api_version="2026-07-01")
 agent = Agent(
     model=OpenAIResponses(id="gpt-5.6-luna"),
-    tools=[PhotonTools(requires_confirmation_tools=["send_message"])],
+    tools=[PhotonTools(client, requires_confirmation_tools=["send_message"])],
 )
 agent.print_response("Text +14155550100 on iMessage: 'Your order is ready.'")
 ```
@@ -80,7 +82,7 @@ from agno.agent import Agent
 from agno.models.openai import OpenAIResponses
 from agno_photon import PhotonClient, PhotonEventStream, PhotonResponder, PhotonTools
 
-client = PhotonClient()
+client = PhotonClient(api_version="2026-07-01")
 agent = Agent(
     model=OpenAIResponses(id="gpt-5.6-luna"),
     tools=[PhotonTools(client, include_tools=["send_message", "list_messages"])],
@@ -120,7 +122,7 @@ A refused call returns the error code `OUTSIDE_CONVERSATION` to the model and ma
 
 ### Photos and bursts
 
-iMessage splits what a person sends into separate messages: a photo and its caption arrive a fraction of a second apart, a link and its preview up to 3 seconds apart. `listen_batches` waits for `window_seconds` (3 by default) of quiet, and at most `max_wait_seconds` (10 by default) in all, then hands the burst over at once. The responder answers consecutive messages from one sender in one space with one run.
+iMessage splits what a person sends into separate messages: a photo and its caption arrive a fraction of a second apart, and a link can reach the stream several seconds after its text. `listen_batches` waits for `window_seconds` (5 by default) of quiet, and at most `max_wait_seconds` (10 by default) in all, then hands the burst over at once. The responder answers consecutive messages from one sender in one space with one run.
 
 Images go to the model directly. HEIC photos, which iPhones send, are converted to JPEG first; an image over 50 megapixels is not converted, so a small file declaring a huge canvas cannot exhaust memory. Any other file, such as a PDF or a voice note, reaches the model as a note with the attachment id, because which files a model accepts differs by provider; give the agent `download_attachment` and a tool that reads the file if it needs the content.
 
@@ -166,10 +168,12 @@ Photon replays only events it still retains after the saved cursor.
 from agno.agent import Agent
 from agno.models.openai import OpenAIResponses
 from agno.os import AgentOS
+from agno_photon import PhotonClient
 from agno_photon.agentos import PhotonInterface
 
+client = PhotonClient(api_version="2026-07-01")
 assistant = Agent(id="assistant", model=OpenAIResponses(id="gpt-5.6-luna"))
-agent_os = AgentOS(agents=[assistant], interfaces=[PhotonInterface(agent=assistant)])
+agent_os = AgentOS(agents=[assistant], interfaces=[PhotonInterface(agent=assistant, client=client)])
 app = agent_os.get_app()
 ```
 
@@ -182,21 +186,36 @@ Pass exactly one of `agent`, `team`, or `workflow`. The interface runs the respo
 | Restart | Resumes from a persistent `cursor_store`. | Best effort: the route answers 204 before the run, so work in flight is lost if the process exits. Photon does not deliver the event again after the 204, so a reply Photon cannot take yet is retried in the process, up to 3 attempts. |
 | Options | `cursor_store`, `batch_window_seconds`, `batch_max_wait_seconds`, `max_concurrent_spaces` | `secret`, defaulting to `PHOTON_WEBHOOK_SECRET` |
 
-For the webhook, add a destination `https://<your-host>/photon/webhook` for `message.received` in the dashboard and set its signing secret. The route answers 401 to a bad signature and 400 to an event it cannot read; Photon does not retry either. See [webhook delivery and retries](https://photon.codes/docs/beta/message-delivery/webhook).
+For the webhook, add a destination `https://<your-host>/photon/webhook` for `message.received` in the dashboard, on the same API date as the client, and set its signing secret. The route answers 401 to a bad signature and 400 to an event it cannot read or an event on another API date, which it also logs as an error; Photon does not retry either. See [webhook delivery and retries](https://photon.codes/docs/beta/message-delivery/webhook).
 
 Other options: `reach` limits the tools to the conversation being answered (`"conversation"`, the default) or lets them act on the whole project (`"project"`), as described in [What the agent can reach while it answers](#what-the-agent-can-reach-while-it-answers); `error_message` is sent when a run fails (`None` sends nothing); `typing_indicator=True` shows a typing indicator during the run, which Photon stores as a message in the space and which a shared iMessage line can reject; `read_receipts=True` sends a read receipt for the messages being answered before the run starts (on iMessage it marks the whole conversation read, elsewhere it reads the latest message, and Telegram has no read receipts); `prefix` and `tags` set the route prefix and OpenAPI tags. An interface closes its client on shutdown only if it created that client.
 
-## Photon API version
+## Photon API date
 
-Every request sends `Photon-Version: 2026-07-01`, and the event stream subscribes with the same version, so the shapes this package reads do not change when the project's default version changes. A release of this package moves to a newer version deliberately.
+Photon versions its API by date. You choose the date your code is written against, with `PhotonClient(api_version="2026-07-01")` or `PHOTON_API_VERSION=2026-07-01`; the package never picks one for you, and a client without a date, or with a value that is not a `YYYY-MM-DD` calendar date, raises `ValueError` when it is created. `client.api_version` reads it back.
+
+The date then holds everywhere the client goes:
+
+| Where | What happens |
+| --- | --- |
+| HTTP requests | Every request sends `Photon-Version: <date>`. When Photon refuses the date (`INVALID_API_VERSION` or `RETIRED_API_VERSION`), the tool error's `hint` lists the dates Photon supports. |
+| Event stream | The stream subscribes with `apiVersion: <date>`. If Photon refuses the date because it does not know it or it has retired, `listen` raises `PhotonApiVersionRejected`. The stream's refusal does not list the supported dates, so the package makes one HTTP request on the same date to read them; `supported_versions` holds them, or `None` when that request does not return them. |
+| Events | Each delivered event names its date in `apiVersion`. An event on another date raises `PhotonApiVersionMismatch` (a `ValueError`) with `expected` and `actual`: `parse_webhook` raises it, the webhook route answers 400, and the event stream ends with it, because Photon sends a subscription only its own date. |
+
+To move to a newer date, update the code that reads Photon's responses and events, then change the client's date and the webhook destination's date together.
+
+## Upgrading from 0.1
+
+- Set `PHOTON_API_VERSION=2026-07-01` or pass `PhotonClient(api_version="2026-07-01")`; 0.1 sent `2026-07-01` without asking. `parse_webhook` now needs `api_version=`, normally `client.api_version`.
+- The default batch window (`window_seconds`, `batch_window_seconds`) changed from 3 to 5 seconds, because a link can reach the stream several seconds after its text. Pass 3 to keep the old behavior.
 
 ## Public API
 
-`agno_photon` exports `PhotonClient`, `TokenProvider`, `PhotonTools`, `PhotonEventStream`, `PhotonResponder`, `PhotonEvent`, `PhotonMessage`, `parse_webhook`, `Disposition`, `EventHandler`, `BatchHandler`, `CursorStore`, and `MemoryCursorStore`. `agno_photon.agentos` exports `PhotonInterface`, `EventStreamTransport`, and `WebhookTransport`. Modules and attributes whose names start with an underscore are internal and may change in any release.
+`agno_photon` exports `PhotonClient`, `TokenProvider`, `PhotonTools`, `PhotonEventStream`, `PhotonResponder`, `PhotonEvent`, `PhotonMessage`, `parse_webhook`, `PhotonApiVersionMismatch`, `PhotonApiVersionRejected`, `Disposition`, `EventHandler`, `BatchHandler`, `CursorStore`, and `MemoryCursorStore`. `agno_photon.agentos` exports `PhotonInterface`, `EventStreamTransport`, and `WebhookTransport`. Modules and attributes whose names start with an underscore are internal and may change in any release.
 
 ## Examples
 
-The [`examples`](examples) directory has a runnable script for each part. They use OpenAI models, so install `openai` and set `OPENAI_API_KEY` as well.
+The [`examples`](examples) directory has a runnable script for each part. Each one passes `api_version="2026-07-01"` to its `PhotonClient` in code, so the date it is written against is visible and `PHOTON_API_VERSION` is not needed to run it. They use OpenAI models, so install `openai` and set `OPENAI_API_KEY` as well.
 
 | Script | Shows |
 | --- | --- |

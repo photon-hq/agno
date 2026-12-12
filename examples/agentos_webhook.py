@@ -15,7 +15,8 @@ Environment variables:
     OPENAI_API_KEY
 
 Setup:   In the Photon dashboard, add a webhook destination https://<your-host>/photon/webhook
-         for message.received and copy its signing secret into PHOTON_WEBHOOK_SECRET.
+         for message.received on API date 2026-07-01, the date the client below uses, and copy
+         its signing secret into PHOTON_WEBHOOK_SECRET.
 Install: pip install "agno-photon[agentos]" openai
 Run:     python examples/agentos_webhook.py
 """
@@ -28,7 +29,8 @@ from agno.os import AgentOS
 from agno_photon import PhotonClient, PhotonTools
 from agno_photon.agentos import PhotonInterface, WebhookTransport
 
-client = PhotonClient()
+# The Photon API date this code is written against. Photon never picks one for you.
+client = PhotonClient(api_version="2026-07-01")
 
 concierge = Agent(
     id="photon-concierge",

@@ -17,7 +17,7 @@ from agno_photon._ledger import MAX_ATTEMPTS, retry_delays
 from agno_photon._reply import Reach
 from agno_photon.client import PhotonClient
 from agno_photon.delivery import CursorStore, Disposition
-from agno_photon.events import PhotonEvent, parse_webhook
+from agno_photon.events import PhotonApiVersionMismatch, PhotonEvent, parse_webhook
 from agno_photon.responder import DEFAULT_ERROR_MESSAGE, PhotonResponder
 from agno_photon.stream import (
     DEFAULT_BATCH_MAX_WAIT_SECONDS,
@@ -149,14 +149,24 @@ class PhotonInterface(BaseInterface):
         router = APIRouter(prefix=self.prefix, tags=self.tags)  # type: ignore[arg-type]
         secret = self._webhook_secret
         if secret is not None:
-            project_id = self.client.project_id
+            project_id, api_version = self.client.project_id, self.client.api_version
 
             @router.post("/webhook", status_code=204, response_class=Response)
             async def webhook(request: Request, background_tasks: BackgroundTasks) -> Response:
                 try:
-                    event = parse_webhook(await request.body(), request.headers, secret, expected_project_id=project_id)
+                    event = parse_webhook(
+                        await request.body(),
+                        request.headers,
+                        secret,
+                        api_version=api_version,
+                        expected_project_id=project_id,
+                    )
                 except WebhookVerificationError:
                     raise HTTPException(status_code=401, detail="Invalid Photon webhook signature") from None
+                except PhotonApiVersionMismatch as error:
+                    # Every delivery from this destination will mismatch until someone changes a date.
+                    logger.error("Photon webhook refused: %s", error)
+                    raise HTTPException(status_code=400, detail="Photon event is on another API date") from None
                 except ValueError:
                     # A 4xx stops Photon from retrying a payload that can never parse.
                     raise HTTPException(status_code=400, detail="Malformed Photon event") from None
