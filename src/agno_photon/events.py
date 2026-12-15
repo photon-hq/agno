@@ -13,7 +13,7 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
-from photon_api import verify_webhook
+from photon_api import EventDecodeError, verify_webhook
 from pydantic import BaseModel, Field
 
 __all__ = ["PhotonApiVersionMismatch", "PhotonEvent", "PhotonMessage", "parse_webhook"]
@@ -171,11 +171,15 @@ def parse_webhook(
 ) -> PhotonEvent:
     """Verify a webhook signature and read its event for ``api_version``, optionally binding it to a project.
 
-    Pass the client's ``api_version``. Raises ``WebhookVerificationError`` for an invalid signature,
-    ``PhotonApiVersionMismatch`` for an event on another date, and ``ValueError`` for a malformed
-    event or a ``message.received`` that cannot be answered.
+    Pass the client's ``api_version``. Raises ``WebhookVerificationError`` for an invalid signature or
+    a ``webhook-id`` that is not the event's ``id``, ``PhotonApiVersionMismatch`` for an event on
+    another date, and ``ValueError`` for a malformed event or a ``message.received`` that cannot be
+    answered.
     """
-    verify_webhook(body, headers, secret=secret)
+    try:
+        verify_webhook(body, headers, secret=secret)
+    except EventDecodeError as error:
+        raise ValueError(f"Malformed Photon webhook event: {error}") from None
     payload = json.loads(body)
     event = read_event(payload, api_version)
     data = payload.get("data")

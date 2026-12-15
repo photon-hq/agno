@@ -1,22 +1,52 @@
-"""The boundary with Photon's SDK, photonhq-api: the input model and method of each operation, the
-JSON form of its results, and the stable tool error for anything a step raises."""
+"""The boundary with Photon's SDK, photonhq-api: the entry point for an API date, the input model and
+method of each operation, the JSON form of its results, and the stable tool error for anything a step raises."""
 
+import importlib
+import pkgutil
+import re
 from collections.abc import Mapping
+from types import ModuleType
 from typing import Any
 
 import httpx
-import photon_api.rpc_generated as rpc
-from photon_api import ApiError, PhotonError, ResponseValidationError
+import photon_api
+from photon_api import ApiError, ApiVersionError, HttpApiVersionErrorOrigin, PhotonError, ResponseValidationError
 from pydantic import ValidationError
 
 from agno_photon._results import PhotonToolError
 
 _VERSION_ERRORS = ("INVALID_API_VERSION", "RETIRED_API_VERSION")
+_ENTRY_POINT = re.compile(r"v(\d{4})_(\d{2})_(\d{2})")
 
 
-def input_model(operation: str) -> Any:
+def entry_point(api_version: str) -> ModuleType:
+    """The photonhq-api entry point for an API date, such as ``photon_api.v2026_07_01`` for ``2026-07-01``.
+
+    Its clients send that date as ``Photon-Version`` on every request and validate inputs with that
+    date's models. Raises ``ValueError`` when the installed photonhq-api has no entry point for the date.
+    """
+    name = f"{photon_api.__name__}.v{api_version.replace('-', '_')}"
+    try:
+        importlib.import_module(f"{name}.rpc_generated")
+    except ModuleNotFoundError as error:
+        if error.name != name:
+            raise
+        dates = sorted(
+            "-".join(match.groups())
+            for module in pkgutil.iter_modules(photon_api.__path__)
+            if (match := _ENTRY_POINT.fullmatch(module.name))
+        )
+        raise ValueError(
+            f"The installed photonhq-api has no entry point for Photon API date {api_version}; it has "
+            f"{', '.join(dates) or 'none'}. Pass one of those dates, or install a photonhq-api release "
+            f"that has {api_version}."
+        ) from None
+    return importlib.import_module(name)
+
+
+def input_model(sdk: ModuleType, operation: str) -> Any:
     name = "".join(part.capitalize() for part in operation.rsplit(".", 1)[-1].split("_")) + "Input"
-    return getattr(rpc, name)
+    return getattr(sdk.rpc_generated, name)
 
 
 def sdk_method(projects: Any, operation: str) -> Any:
@@ -46,6 +76,8 @@ def to_tool_error(error: Exception) -> PhotonToolError:
     """Map any failure of a step to the stable error shape the tools return."""
     if isinstance(error, PhotonToolError):
         return error
+    if isinstance(error, ApiVersionError) and isinstance(error.origin, HttpApiVersionErrorOrigin):
+        error = error.origin.error
     if isinstance(error, ApiError):
         body = error.body if isinstance(error.body, dict) else {}
         code = body.get("code") or f"HTTP_{error.status}"
@@ -53,7 +85,8 @@ def to_tool_error(error: Exception) -> PhotonToolError:
         issues = [issue.get("message") for issue in body.get("issues") or [] if isinstance(issue, dict)]
         if any(issues):
             message = f"{message}: " + "; ".join(issue for issue in issues if issue)
-        hint = body.get("remediation")
+        remediation = body.get("remediation")
+        hint = remediation.get("action") if isinstance(remediation, Mapping) else None
         dates = supported_versions(body)
         if dates:
             hint = (

@@ -25,7 +25,7 @@ from typing import (
 from uuid import uuid4
 
 import httpx
-from photon_api import ApiError, AsyncPhoton, Photon, UploadFile
+from photon_api import ApiVersionError, UploadFile
 
 from agno_photon._attachments import (
     MAX_REDIRECTS,
@@ -40,7 +40,7 @@ from agno_photon._attachments import (
     response_redirect,
 )
 from agno_photon._results import PhotonToolError
-from agno_photon._sdk import dump, input_model, sdk_method, supported_versions, to_tool_error
+from agno_photon._sdk import dump, entry_point, input_model, sdk_method, to_tool_error
 from agno_photon.models import EmailOptions, TelegramOptions
 
 logger = logging.getLogger(__name__)
@@ -180,8 +180,9 @@ class Api:
         self._auth = auth
         self._agent_user_id = agent_user_id
         self._timeout_seconds = timeout_seconds
-        self._sync: Photon | None = None
-        self._async: AsyncPhoton | None = None
+        self._sdk = entry_point(api_version)
+        self._sync: Any = None
+        self._async: Any = None
         self._agent_users: dict[str, list[dict[str, Any]]] = {}
         self._spaces: _BoundedCache[str, dict[str, Any]] = _BoundedCache()
         self._senders: _BoundedCache[str, str] = _BoundedCache()
@@ -218,19 +219,19 @@ class Api:
         return options
 
     def _sync_headers(self) -> dict[str, str]:
-        return {"Authorization": f"Bearer {self._token()}", "Photon-Version": self.api_version}
+        return {"Authorization": f"Bearer {self._token()}"}
 
     async def _async_headers(self) -> dict[str, str]:
-        return {"Authorization": f"Bearer {await self._atoken()}", "Photon-Version": self.api_version}
+        return {"Authorization": f"Bearer {await self._atoken()}"}
 
-    def _sync_sdk(self) -> Photon:
+    def _sync_sdk(self) -> Any:
         if self._sync is None:
-            self._sync = Photon(headers=self._sync_headers, **self._sdk_options())
+            self._sync = self._sdk.Photon(headers=self._sync_headers, **self._sdk_options())
         return self._sync
 
-    def _async_sdk(self) -> AsyncPhoton:
+    def _async_sdk(self) -> Any:
         if self._async is None:
-            self._async = AsyncPhoton(headers=self._async_headers, **self._sdk_options())
+            self._async = self._sdk.AsyncPhoton(headers=self._async_headers, **self._sdk_options())
         return self._async
 
     def close(self) -> None:
@@ -267,7 +268,7 @@ class Api:
             return FetchedAttachment(data, response.headers.get("content-type"))
 
     def _request(self, step: ApiStep) -> Any:
-        model = input_model(step.operation)
+        model = input_model(self._sdk, step.operation)
         path = model.model_fields.get("path")
         fields = path.annotation.model_fields if path is not None else {}
         aliases = {field.alias or name for name, field in fields.items()}
@@ -332,8 +333,8 @@ class Api:
         step = ApiStep("list_users", {"query": {"pageSize": 1}})
         try:
             await sdk_method(self._async_sdk().projects, step.operation)(self._request(step))
-        except ApiError as error:
-            return supported_versions(error.body)
+        except ApiVersionError as error:
+            return error.supported_versions or None
         except Exception as error:
             logger.debug("Photon could not read the supported API dates: %s", error)
         return None

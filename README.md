@@ -186,23 +186,23 @@ Pass exactly one of `agent`, `team`, or `workflow`. The interface runs the respo
 | Restart | Resumes from a persistent `cursor_store`. | Best effort: the route answers 204 before the run, so work in flight is lost if the process exits. Photon does not deliver the event again after the 204, so a reply Photon cannot take yet is retried in the process, up to 3 attempts. |
 | Options | `cursor_store`, `batch_window_seconds`, `batch_max_wait_seconds`, `max_concurrent_spaces` | `secret`, defaulting to `PHOTON_WEBHOOK_SECRET` |
 
-For the webhook, add a destination `https://<your-host>/photon/webhook` for `message.received` in the dashboard, on the same API date as the client, and set its signing secret. The route answers 401 to a bad signature and 400 to an event it cannot read or an event on another API date, which it also logs as an error; Photon does not retry either. See [webhook delivery and retries](https://photon.codes/docs/beta/message-delivery/webhook).
+For the webhook, add a destination `https://<your-host>/photon/webhook` for `message.received` in the dashboard, on the same API date as the client, and set its signing secret. The route answers 401 to a bad signature or a `webhook-id` that is not the event's `id`, and 400 to an event it cannot read or an event on another API date, which it also logs as an error; Photon does not retry either. See [webhook delivery and retries](https://photon.codes/docs/beta/message-delivery/webhook).
 
 Other options: `reach` limits the tools to the conversation being answered (`"conversation"`, the default) or lets them act on the whole project (`"project"`), as described in [What the agent can reach while it answers](#what-the-agent-can-reach-while-it-answers); `error_message` is sent when a run fails (`None` sends nothing); `typing_indicator=True` shows a typing indicator during the run, which Photon stores as a message in the space and which a shared iMessage line can reject; `read_receipts=True` sends a read receipt for the messages being answered before the run starts (on iMessage it marks the whole conversation read, elsewhere it reads the latest message, and Telegram has no read receipts); `prefix` and `tags` set the route prefix and OpenAPI tags. An interface closes its client on shutdown only if it created that client.
 
 ## Photon API date
 
-Photon versions its API by date. You choose the date your code is written against, with `PhotonClient(api_version="2026-07-01")` or `PHOTON_API_VERSION=2026-07-01`; the package never picks one for you, and a client without a date, or with a value that is not a `YYYY-MM-DD` calendar date, raises `ValueError` when it is created. `client.api_version` reads it back.
+Photon versions its API by date. You choose the date your code is written against, with `PhotonClient(api_version="2026-07-01")` or `PHOTON_API_VERSION=2026-07-01`; the package never picks one for you. A client without a date, with a value that is not a `YYYY-MM-DD` calendar date, or with a date the installed `photonhq-api` has no entry point for (`photon_api.v2026_07_01` for `2026-07-01`) raises `ValueError` when it is created. `client.api_version` reads it back.
 
 The date then holds everywhere the client goes:
 
 | Where | What happens |
 | --- | --- |
-| HTTP requests | Every request sends `Photon-Version: <date>`. When Photon refuses the date (`INVALID_API_VERSION` or `RETIRED_API_VERSION`), the tool error's `hint` lists the dates Photon supports. |
+| HTTP requests | Every request goes through `photonhq-api`'s entry point for the date, which sends `Photon-Version: <date>` and validates the request with that date's models. When Photon refuses the date (`INVALID_API_VERSION` or `RETIRED_API_VERSION`), the tool error's `hint` lists the dates Photon supports. |
 | Event stream | The stream subscribes with `apiVersion: <date>`. If Photon refuses the date because it does not know it or it has retired, `listen` raises `PhotonApiVersionRejected`. The stream's refusal does not list the supported dates, so the package makes one HTTP request on the same date to read them; `supported_versions` holds them, or `None` when that request does not return them. |
 | Events | Each delivered event names its date in `apiVersion`. An event on another date raises `PhotonApiVersionMismatch` (a `ValueError`) with `expected` and `actual`: `parse_webhook` raises it, the webhook route answers 400, and the event stream ends with it, because Photon sends a subscription only its own date. |
 
-To move to a newer date, update the code that reads Photon's responses and events, then change the client's date and the webhook destination's date together.
+To move to a newer date, install a `photonhq-api` release that has its entry point, update the code that reads Photon's responses and events, then change the client's date and the webhook destination's date together.
 
 ## Upgrading from 0.1
 
