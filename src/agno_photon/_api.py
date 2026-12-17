@@ -272,11 +272,10 @@ class Api:
         path = model.model_fields.get("path")
         fields = path.annotation.model_fields if path is not None else {}
         aliases = {field.alias or name for name, field in fields.items()}
-        project_param = next((name for name in ("projectId", "id") if name in aliases), None)
-        if project_param is None:
-            raise RuntimeError(f"Photon SDK operation {step.operation} has no projectId or id path parameter.")
+        if "projectId" not in aliases:
+            raise RuntimeError(f"Photon SDK operation {step.operation} has no projectId path parameter.")
         parts = dict(step.parts)
-        parts["path"] = {**parts.get("path", {}), project_param: self.project_id}
+        parts["path"] = {**parts.get("path", {}), "projectId": self.project_id}
         return model.model_validate(parts)
 
     def run(self, plan: Plan[T]) -> T:
