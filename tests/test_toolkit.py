@@ -161,36 +161,19 @@ def test_tool_makes_one_photon_request(
     assert bool(request.headers.get("idempotency-key")) is idempotent
 
 
-def test_a_read_receipt_on_imessage_marks_the_conversation_read(tools: PhotonTools, photon: respx.MockRouter) -> None:
-    photon.get(api_url("/messages/pho_msg_1")).respond(json=message_json("pho_msg_1", sender_id=HUMAN))
+@pytest.mark.parametrize("platform", ["imessage", "whatsapp"])
+def test_a_read_receipt_marks_the_conversation_read(
+    tools: PhotonTools, photon: respx.MockRouter, platform: str
+) -> None:
+    photon.get(api_url("/messages/pho_msg_1")).respond(
+        json=message_json("pho_msg_1", sender_id=HUMAN, platform=platform)
+    )
     reads = photon.post(api_url(f"/spaces/{SPACE}/read")).respond(202)
 
     assert json.loads(tools.mark_message_read("pho_msg_1")) == {"messageId": "pho_msg_1", "read": True}
 
     request = reads.calls.last.request
     assert dict(request.url.params) == {"actorId": LINE}
-    assert request.headers.get("idempotency-key")
-
-
-def test_a_read_receipt_elsewhere_replies_to_the_message_it_marks_read(
-    tools: PhotonTools, photon: respx.MockRouter
-) -> None:
-    photon.get(api_url("/messages/pho_msg_1")).respond(
-        json=message_json("pho_msg_1", sender_id=HUMAN, platform="whatsapp")
-    )
-    sends = photon.post(api_url("/messages")).respond(
-        202, json=message_json("pho_msg_receipt", content={"type": "message.read"}, platform="whatsapp")
-    )
-
-    assert json.loads(tools.mark_message_read("pho_msg_1")) == {"messageId": "pho_msg_1", "read": True}
-
-    request = sends.calls.last.request
-    assert json.loads(request.content) == {
-        "spaceId": SPACE,
-        "senderId": LINE,
-        "parentMessageId": "pho_msg_1",
-        "content": {"type": "message.read"},
-    }
     assert request.headers.get("idempotency-key")
 
 
