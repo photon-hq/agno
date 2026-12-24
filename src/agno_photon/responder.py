@@ -41,6 +41,8 @@ class _Reply:
     target: ReplyTarget
     text: str
     idempotency_key: str
+    event_ids: tuple[str, ...]
+    """The events of the run that computed it, all answered by it."""
 
 
 def _response_text(content: Any) -> str:
@@ -158,8 +160,9 @@ class PhotonResponder:
         sent with a caption (two messages on iMessage) is answered once, with both. In a group
         space, another person's message in between starts a new run, keeping turns in order.
         """
-        groups: list[list[PhotonEvent]] = []
+        groups: list[tuple[list[PhotonEvent], _Reply | None]] = []
         open_group: dict[str, list[PhotonEvent]] = {}  # space id -> its latest group
+        resends: dict[str, list[PhotonEvent]] = {}  # a waiting reply's last event id -> its events here
         results: dict[str, Disposition] = {}
         for event in events:
             if event.id in results:
@@ -176,25 +179,43 @@ class PhotonResponder:
             if event.id in self._in_flight:
                 results[event.id] = Disposition.RETRY
                 continue
+            unsent = self._unsent.get(event.id)
+            if unsent is not None:
+                open_group.pop(message.space_id, None)
+                if unsent.target.event_id not in resends:
+                    resends[unsent.target.event_id] = []
+                    groups.append((resends[unsent.target.event_id], unsent))
+                resends[unsent.target.event_id].append(event)
+                continue
             group = open_group.get(message.space_id)
             if group is None or group[-1].message.sender_id != message.sender_id:  # type: ignore[union-attr]
                 group = open_group[message.space_id] = []
-                groups.append(group)
+                groups.append((group, None))
             group.append(event)
-        for group in groups:
-            ids = {event.id for event in group}
+        plan = [
+            (group, unsent, unsent.event_ids if unsent is not None else tuple(event.id for event in group))
+            for group, unsent in groups
+        ]
+        for _, _, ids in plan:
             self._in_flight.update(ids)
-            try:
-                outcome = await self._answer(group)
-            except Exception as error:
-                logger.error("Photon: could not handle events %s: %s", sorted(ids), error)
-                outcome = Disposition.SKIPPED
-            finally:
-                self._in_flight.difference_update(ids)
-            for event in group:
-                results[event.id] = outcome
+        try:
+            while plan:
+                group, unsent, ids = plan.pop(0)
+                try:
+                    outcome = await (self._answer(group) if unsent is None else self._resend(unsent))
+                except Exception as error:
+                    logger.error("Photon: could not handle events %s: %s", sorted(ids), error)
+                    outcome = Disposition.SKIPPED
+                finally:
+                    self._in_flight.difference_update(ids)
+                for event in group:
+                    results[event.id] = outcome
                 if outcome is not Disposition.RETRY:
-                    self._remember(event.id)
+                    for event_id in ids:
+                        self._remember(event_id)
+        finally:
+            for _, _, ids in plan:
+                self._in_flight.difference_update(ids)
         return results
 
     async def _answer(self, events: list[PhotonEvent]) -> Disposition:
@@ -202,10 +223,7 @@ class PhotonResponder:
         from agno.team import RemoteTeam
 
         event = events[-1]
-        unsent = self._unsent.pop(event.id, None)
-        if unsent is not None:
-            return await self._send(unsent)
-
+        event_ids = tuple(e.id for e in events)
         messages = [e.message for e in events if e.message is not None]
         message = messages[-1]
         assert message.agent_user_id is not None
@@ -235,7 +253,7 @@ class PhotonResponder:
                 )
         except Exception as error:
             logger.error("Photon: run failed for event %s: %s", event.id, error)
-            return await self._reply(target, self.error_message, event_key(event.id, "error"))
+            return await self._reply(target, self.error_message, event_key(event.id, "error"), event_ids)
         finally:
             await self._typing(target, False)
 
@@ -251,13 +269,23 @@ class PhotonResponder:
         failure = _run_error(response)
         if failure is not None:
             logger.error("Photon: run for event %s failed: %s", event.id, failure)
-            return await self._reply(target, self.error_message, event_key(event.id, "error"))
-        return await self._reply(target, _response_text(response.content), event_key(event.id, "reply"))
+            return await self._reply(target, self.error_message, event_key(event.id, "error"), event_ids)
+        return await self._reply(target, _response_text(response.content), event_key(event.id, "reply"), event_ids)
 
-    async def _reply(self, target: ReplyTarget, text: str | None, key: str) -> Disposition:
+    async def _reply(self, target: ReplyTarget, text: str | None, key: str, event_ids: tuple[str, ...]) -> Disposition:
         if not text:
             return Disposition.HANDLED
-        return await self._send(_Reply(target, text, key))
+        return await self._send(_Reply(target, text, key, event_ids))
+
+    async def _resend(self, reply: _Reply) -> Disposition:
+        """Send a waiting reply again, as the answer to all the events of its run."""
+        self._withdraw(reply)
+        return await self._send(reply)
+
+    def _withdraw(self, reply: _Reply) -> None:
+        for event_id in reply.event_ids:
+            if self._unsent.get(event_id) is reply:
+                del self._unsent[event_id]
 
     async def _send(self, reply: _Reply) -> Disposition:
         """Send a computed reply. On a transient failure, keep it so the retry sends it again."""
@@ -275,9 +303,13 @@ class PhotonResponder:
         except PhotonToolError as error:
             logger.error("Photon: reply in %s failed: %s %s", target.space_id, error.code, error.message)
             if is_retryable(error):
-                self._unsent[target.event_id] = reply
-                if len(self._unsent) > _RECENT_EVENTS:
-                    self._unsent.popitem(last=False)
+                for event_id in reply.event_ids:
+                    self._unsent[event_id] = reply
+                while len(self._unsent) > _RECENT_EVENTS:
+                    oldest = next(iter(self._unsent.values()))
+                    if oldest is reply:
+                        break
+                    self._withdraw(oldest)
                 return Disposition.RETRY
             return Disposition.SKIPPED
         logger.info("Photon: replied in %s", target.space_id)

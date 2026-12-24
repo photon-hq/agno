@@ -1,6 +1,7 @@
 """PhotonResponder: which events run the entity, what the run receives, and how its answer is sent."""
 
 import asyncio
+import hashlib
 import io
 import json
 from collections.abc import Callable
@@ -30,7 +31,8 @@ from support import (
     typing_json,
 )
 
-from agno_photon import Disposition, PhotonEvent, PhotonResponder
+from agno_photon import Disposition, MemoryCursorStore, PhotonEvent, PhotonResponder
+from agno_photon._ledger import DeliveryLedger
 
 PHOTO = {"type": "attachment", "attachmentId": "pho_att_1"}
 CAPTIONED_PHOTO = {"type": "group", "parts": [{"type": "text", "text": "what is this?"}, PHOTO]}
@@ -484,3 +486,253 @@ async def test_a_reply_photon_could_not_take_yet_is_resent_without_running_again
         }
     else:
         assert route.call_count == attempts
+
+
+CAROL = "pho_usr_carol"
+
+
+def turn(seq: int, sender: str = HUMAN, content: dict[str, Any] = TEXT) -> PhotonEvent:
+    return PhotonEvent.from_api(event_json(content, event_id=f"evt_{seq}", sender_id=sender), seq=seq)
+
+
+def sends(photon: respx.MockRouter, *accepted: bool) -> respx.Route:
+    """Photon takes or, for a transient reason, refuses each send in turn."""
+    return photon.post(api_url("/messages")).mock(
+        side_effect=[
+            httpx.Response(202, json=message_json()) if ok else problem(500, code="INTERNAL_ERROR", title="Down")
+            for ok in accepted
+        ]
+    )
+
+
+def answered(entity: FakeEntity) -> list[list[str]]:
+    """The messages each run answered."""
+    inbound = [run["dependencies"]["photon"] for run in entity.runs]
+    return [ids.get("message_ids", [ids["message_id"]]) for ids in inbound]
+
+
+async def deliver(events: list[PhotonEvent], handler: Callable[..., Any], cursor: MemoryCursorStore) -> None:
+    """Hand the events to the handler as one batch the way the event stream does, retries included."""
+    ledger = await DeliveryLedger.open(cursor, len(events))
+    for event in events:
+        assert ledger.offer(event)
+    items = []
+    while (item := ledger.take()) is not None:
+        items.append(item)
+    await ledger.process(items, handler, asyncio.Event(), 0)
+
+
+async def test_a_retried_batch_resends_each_turns_reply_without_merging_turns(
+    make_responder: ResponderFactory, photon: respx.MockRouter
+) -> None:
+    async def answer(run: dict[str, Any]) -> None:
+        entity.result = RunResult(content=run["dependencies"]["photon"]["message_id"])
+
+    route = sends(photon, False, True, False, True, True)
+    entity = FakeEntity(during_run=answer)
+    responder = make_responder(entity)
+    cursor = MemoryCursorStore()
+
+    await deliver([turn(1), turn(2, CAROL), turn(3)], responder.handle_batch, cursor)
+
+    assert [text for text, _ in texts(route)] == [f"pho_msg_evt_{seq}" for seq in (1, 2, 3, 1, 3)]
+    assert [key for _, key in texts(route)] == [
+        "evt_1.reply",
+        "evt_2.reply",
+        "evt_3.reply",
+        "evt_1.reply",
+        "evt_3.reply",
+    ]
+    assert answered(entity) == [["pho_msg_evt_1"], ["pho_msg_evt_2"], ["pho_msg_evt_3"]]
+    assert cursor.seq == 3 and not responder._unsent
+    assert set(responder._recent) == {"evt_1", "evt_2", "evt_3"}
+
+
+@pytest.mark.parametrize("waiting", ["evt_1", "evt_3"])
+async def test_an_event_without_a_waiting_reply_is_run_on_its_own_beside_a_resend(
+    make_responder: ResponderFactory, photon: respx.MockRouter, waiting: str
+) -> None:
+    route = sends(photon, False, True, True)
+    entity = FakeEntity()
+    responder = make_responder(entity)
+    first, second = turn(1), turn(3)
+    earlier = first if waiting == "evt_1" else second
+    assert await responder.handle(earlier) is Disposition.RETRY
+
+    outcomes = await responder.handle_batch([first, second])
+
+    assert outcomes == {"evt_1": Disposition.HANDLED, "evt_3": Disposition.HANDLED}
+    new = "evt_3" if waiting == "evt_1" else "evt_1"
+    assert [key for _, key in texts(route)] == [f"{waiting}.reply", "evt_1.reply", "evt_3.reply"]
+    assert answered(entity) == [[f"pho_msg_{waiting}"], [f"pho_msg_{new}"]]
+    assert not responder._unsent and set(responder._recent) == {"evt_1", "evt_3"}
+
+
+@pytest.mark.parametrize("together", [True, False], ids=["retried-together", "retried-one-by-one"])
+async def test_a_turn_of_several_messages_whose_reply_failed_is_resent_once(
+    make_responder: ResponderFactory, photon: respx.MockRouter, together: bool
+) -> None:
+    photon.get(api_url("/attachments/pho_att_1")).respond(json=attachment_json(size=len(PNG)))
+    photon.get(api_url("/attachments/pho_att_1/content")).respond(content=PNG)
+    route = sends(photon, False, True)
+    entity = FakeEntity()
+    responder = make_responder(entity)
+    caption, photo = turn(1, content={"type": "text", "text": "what is this?"}), turn(2, content=PHOTO)
+
+    assert await responder.handle_batch([caption, photo]) == dict.fromkeys(("evt_1", "evt_2"), Disposition.RETRY)
+    if together:
+        outcomes = await responder.handle_batch([caption, photo])
+    else:
+        outcomes = {"evt_1": await responder.handle(caption)}
+        assert [key for _, key in texts(route)] == ["evt_2.reply", "evt_2.reply"]
+        assert not responder._unsent and set(responder._recent) == {"evt_1", "evt_2"}
+        outcomes["evt_2"] = await responder.handle(photo)
+
+    assert outcomes == dict.fromkeys(("evt_1", "evt_2"), Disposition.HANDLED)
+    assert [key for _, key in texts(route)] == ["evt_2.reply", "evt_2.reply"]
+    assert answered(entity) == [["pho_msg_evt_1", "pho_msg_evt_2"]]
+    assert not responder._unsent and set(responder._recent) == {"evt_1", "evt_2"}
+
+
+async def test_each_waiting_reply_keeps_its_own_outcome_and_holds_the_checkpoint(
+    make_responder: ResponderFactory, photon: respx.MockRouter
+) -> None:
+    route = sends(photon, False, True, False, False, True, True)
+    entity = FakeEntity()
+    responder = make_responder(entity)
+    cursor = MemoryCursorStore()
+    attempts: list[tuple[int, dict[str, Disposition], set[str], set[str]]] = []
+
+    async def handler(batch: list[PhotonEvent]) -> dict[str, Disposition]:
+        checkpoint = cursor.seq
+        outcomes = await responder.handle_batch(batch)
+        attempts.append((checkpoint, outcomes, set(responder._unsent), set(responder._recent)))
+        return outcomes
+
+    await deliver([turn(1), turn(2, CAROL), turn(3)], handler, cursor)
+
+    retry, handled = Disposition.RETRY, Disposition.HANDLED
+    assert attempts == [
+        (0, {"evt_1": retry, "evt_2": handled, "evt_3": retry}, {"evt_1", "evt_3"}, {"evt_2"}),
+        (0, {"evt_1": retry, "evt_3": handled}, {"evt_1"}, {"evt_2", "evt_3"}),
+        (0, {"evt_1": handled}, set(), {"evt_1", "evt_2", "evt_3"}),
+    ]
+    assert [key for _, key in texts(route)] == [
+        "evt_1.reply",
+        "evt_2.reply",
+        "evt_3.reply",
+        "evt_1.reply",
+        "evt_3.reply",
+        "evt_1.reply",
+    ]
+    assert len(entity.runs) == 3 and cursor.seq == 3
+
+
+async def test_the_oldest_waiting_reply_is_forgotten_whole(
+    make_responder: ResponderFactory, photon: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("agno_photon.responder._RECENT_EVENTS", 2)
+    sends(photon, False, False)
+    responder = make_responder(FakeEntity())
+
+    assert await responder.handle_batch([turn(1), turn(2)]) == dict.fromkeys(("evt_1", "evt_2"), Disposition.RETRY)
+    assert list(responder._unsent) == ["evt_1", "evt_2"]
+    assert responder._unsent["evt_1"] is responder._unsent["evt_2"]
+    assert await responder.handle(turn(3, CAROL)) is Disposition.RETRY
+
+    assert list(responder._unsent) == ["evt_3"]
+
+
+async def test_a_batch_claims_its_events_before_its_first_run(
+    make_responder: ResponderFactory, photon: respx.MockRouter
+) -> None:
+    async def answer_and_repeat(run: dict[str, Any]) -> None:
+        entity.result = RunResult(content=f"answer {len(entity.runs)}")
+        if run["user_id"] == HUMAN:
+            repeated.append(await responder.handle(second))
+
+    route = sends(photon, False, True, True)
+    repeated: list[Disposition] = []
+    entity = FakeEntity(during_run=answer_and_repeat)
+    responder = make_responder(entity)
+    first, second = turn(1), turn(2, CAROL)
+
+    outcomes = await responder.handle_batch([first, second])
+    assert outcomes == {"evt_1": Disposition.RETRY, "evt_2": Disposition.HANDLED}
+    for event in (first, second):
+        if outcomes[event.id] is Disposition.RETRY:
+            assert await responder.handle(event) is Disposition.HANDLED
+
+    assert repeated == [Disposition.RETRY]
+    assert answered(entity) == [["pho_msg_evt_1"], ["pho_msg_evt_2"]]
+    assert texts(route) == [("answer 1", "evt_1.reply"), ("answer 2", "evt_2.reply"), ("answer 1", "evt_1.reply")]
+    assert len({text for text, key in texts(route) if key == "evt_2.reply"}) == 1
+    assert not responder._unsent and not responder._in_flight
+    assert {"evt_1", "evt_2"} <= set(responder._recent)
+
+
+async def test_a_cancelled_batch_releases_the_events_it_had_not_reached(
+    make_responder: ResponderFactory, replies: respx.Route
+) -> None:
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def hold_the_first(run: dict[str, Any]) -> None:
+        if len(entity.runs) == 1:
+            entered.set()
+            await release.wait()
+
+    entity = FakeEntity(during_run=hold_the_first)
+    responder = make_responder(entity)
+    batch = [turn(1), turn(2, CAROL)]
+    cancelled = asyncio.create_task(responder.handle_batch(batch))
+    await asyncio.wait_for(entered.wait(), 5)
+    claimed = set(responder._in_flight)
+    cancelled.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await cancelled
+
+    assert claimed == {"evt_1", "evt_2"}
+    assert not responder._in_flight
+    assert await responder.handle_batch(batch) == dict.fromkeys(("evt_1", "evt_2"), Disposition.HANDLED)
+    assert answered(entity) == [["pho_msg_evt_1"], ["pho_msg_evt_1"], ["pho_msg_evt_2"]]
+
+
+async def test_a_reply_larger_than_the_cap_is_kept_and_older_ones_make_room(
+    make_responder: ResponderFactory, photon: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("agno_photon.responder._RECENT_EVENTS", 2)
+    route = sends(photon, False, False, True)
+    entity = FakeEntity()
+    responder = make_responder(entity)
+    batch = [turn(1), turn(2), turn(3)]
+
+    assert await responder.handle(turn(9, CAROL)) is Disposition.RETRY
+    assert set((await responder.handle_batch(batch)).values()) == {Disposition.RETRY}
+    assert list(responder._unsent) == ["evt_1", "evt_2", "evt_3"]
+    assert set((await responder.handle_batch(batch)).values()) == {Disposition.HANDLED}
+
+    assert answered(entity) == [["pho_msg_evt_9"], ["pho_msg_evt_1", "pho_msg_evt_2", "pho_msg_evt_3"]]
+    assert [key for _, key in texts(route)] == ["evt_9.reply", "evt_3.reply", "evt_3.reply"]
+    assert not responder._unsent
+
+
+async def test_waiting_replies_whose_keys_coincide_are_resent_separately(
+    make_responder: ResponderFactory, photon: respx.MockRouter
+) -> None:
+    route = sends(photon, False, False, True, True)
+    plain = inbound(event_id="evt bad")
+    digest = inbound(event_id=hashlib.sha256(plain.id.encode()).hexdigest(), sender_id=CAROL)
+
+    async def answer(run: dict[str, Any]) -> None:
+        entity.result = RunResult(content=run["user_id"])
+
+    entity = FakeEntity(during_run=answer)
+    responder = make_responder(entity)
+
+    assert set((await responder.handle_batch([plain, digest])).values()) == {Disposition.RETRY}
+    assert set((await responder.handle_batch([plain, digest])).values()) == {Disposition.HANDLED}
+
+    assert route.call_count == 4 and not responder._unsent
+    assert texts(route) == [(sender, f"{digest.id}.reply") for sender in (HUMAN, CAROL, HUMAN, CAROL)]
+    assert len(entity.runs) == 2
+    assert {plain.id, digest.id} <= set(responder._recent)

@@ -11,17 +11,21 @@ from collections.abc import AsyncIterator, Callable, Coroutine, Mapping
 from contextlib import asynccontextmanager
 from typing import Any
 
+import httpx
 import pytest
 import respx
 from support import (
     API_VERSION,
+    HUMAN,
     PROJECT,
     SPACE,
     ClientFactory,
+    FakeEntity,
     LoopbackStream,
     WatchedCursor,
     api_url,
     event_json,
+    message_json,
     problem,
 )
 
@@ -32,6 +36,7 @@ from agno_photon import (
     PhotonApiVersionRejected,
     PhotonEvent,
     PhotonEventStream,
+    PhotonResponder,
 )
 
 StreamFactory = Callable[..., PhotonEventStream]
@@ -141,6 +146,38 @@ async def test_checkpoint_stays_before_an_unfinished_event_of_a_batch(
         await cursor.reaches(11)
 
     assert batches == [([5, 11], 3), ([5], 3)]
+
+
+async def test_a_responder_resends_each_turns_reply_when_a_batch_is_retried(
+    make_stream: StreamFactory, make_client: ClientFactory, server: LoopbackStream, photon: respx.MockRouter
+) -> None:
+    accepted, refused = httpx.Response(202, json=message_json()), problem(500, code="INTERNAL_ERROR", title="Down")
+    replies = photon.post(api_url("/messages")).mock(side_effect=[refused, accepted, refused, accepted, accepted])
+    entity = FakeEntity()
+    responder = PhotonResponder(entity.agent, make_client())
+    cursor = WatchedCursor()
+    server.burst = [
+        (event_json(event_id=f"evt_{seq}", sender_id=sender), {"seq": seq})
+        for seq, sender in ((1, HUMAN), (2, "pho_usr_carol"), (3, HUMAN))
+    ]
+    stream = make_stream(cursor_store=cursor)
+    async with running(stream, stream.listen_batches(responder.handle_batch, window_seconds=0.05)):
+        await cursor.reaches(3)
+
+    assert [call.request.headers["idempotency-key"] for call in replies.calls] == [
+        "evt_1.reply",
+        "evt_2.reply",
+        "evt_3.reply",
+        "evt_1.reply",
+        "evt_3.reply",
+    ]
+    assert [run["dependencies"]["photon"]["message_id"] for run in entity.runs] == [
+        "pho_msg_evt_1",
+        "pho_msg_evt_2",
+        "pho_msg_evt_3",
+    ]
+    assert cursor.seq == 3 and not responder._unsent
+    assert set(responder._recent) == {"evt_1", "evt_2", "evt_3"}
 
 
 async def test_spaces_run_side_by_side_each_in_order_and_the_checkpoint_follows_sequence(
